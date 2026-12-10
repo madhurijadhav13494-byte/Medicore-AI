@@ -173,8 +173,18 @@ def test_system_status_endpoint_ok(monkeypatch: pytest.MonkeyPatch) -> None:
         ),
     )
     monkeypatch.setattr(
-        "app.main._check_redis_health",
-        AsyncMock(return_value={"status": "ok"}),
+        "app.main.check_redis_health",
+        AsyncMock(return_value={"status": "ok", "namespaces": ["session", "cache", "queue"]}),
+    )
+    monkeypatch.setattr(
+        "app.main.check_storage_health",
+        AsyncMock(
+            return_value={
+                "status": "ok",
+                "bucket": "medicore-documents",
+                "encryption": "AES256",
+            }
+        ),
     )
 
     client = TestClient(app)
@@ -186,6 +196,7 @@ def test_system_status_endpoint_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     assert payload["migrations"]["status"] == "ok"
     assert payload["migrations"]["current_revision"] == "0001_enable_pgvector"
     assert payload["cache"]["status"] == "ok"
+    assert payload["storage"]["status"] == "ok"
 
 
 def test_system_status_endpoint_degraded_returns_503(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -212,8 +223,8 @@ def test_system_status_endpoint_degraded_returns_503(monkeypatch: pytest.MonkeyP
         ),
     )
     monkeypatch.setattr(
-        "app.main._check_redis_health",
-        AsyncMock(return_value={"status": "ok"}),
+        "app.main.check_redis_health",
+        AsyncMock(return_value={"status": "ok", "namespaces": ["session", "cache", "queue"]}),
     )
 
     client = TestClient(app)

@@ -44,7 +44,10 @@ STATUS_PAYLOAD="$(curl -fsS "${NGINX_URL}/api/v1/status")"
 echo "$STATUS_PAYLOAD" | grep -q '"status":"ok"'
 echo "$STATUS_PAYLOAD" | grep -q '"pgvector_enabled":true'
 echo "$STATUS_PAYLOAD" | grep -q '"current_revision":"0001_enable_pgvector"'
-echo "$STATUS_PAYLOAD" | grep -q '"cache":{"status":"ok"}'
+echo "$STATUS_PAYLOAD" | grep -Eq '"cache":\{[^}]*"status":"ok"'
+echo "$STATUS_PAYLOAD" | grep -q '"namespaces":\["session","cache","queue"\]'
+echo "$STATUS_PAYLOAD" | grep -Eq '"storage":\{[^}]*"status":"ok"'
+echo "$STATUS_PAYLOAD" | grep -q '"encryption":"AES256"'
 
 echo "Checking Frontend via Nginx reverse proxy at ${NGINX_URL}/"
 curl -fsS "${NGINX_URL}/" | grep -q "MediCore AI"

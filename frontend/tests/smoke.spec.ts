@@ -16,6 +16,10 @@ test("home page renders MediCore AI and live infrastructure status", async ({
   await expect(page.getByTestId("status-database")).toContainText("Connected");
   await expect(page.getByTestId("status-pgvector")).toContainText("Enabled");
   await expect(page.getByTestId("status-cache")).toContainText("Connected");
+  await expect(page.getByTestId("status-cache")).toContainText(
+    "session, cache, queue",
+  );
+  await expect(page.getByTestId("status-storage")).toContainText("Connected");
   await expect(page.getByTestId("status-migrations")).toContainText("Applied");
   await expect(page.getByTestId("status-migrations")).toContainText(
     "0001_enable_pgvector",
@@ -41,4 +45,7 @@ test("backend status endpoint reports healthy database and pgvector", async ({
   expect(body.migrations.status).toBe("ok");
   expect(body.migrations.current_revision).toBe("0001_enable_pgvector");
   expect(body.cache.status).toBe("ok");
+  expect(body.cache.namespaces).toEqual(["session", "cache", "queue"]);
+  expect(body.storage.status).toBe("ok");
+  expect(body.storage.encryption).toBe("AES256");
 });

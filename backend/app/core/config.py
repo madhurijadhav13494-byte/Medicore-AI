@@ -47,6 +47,16 @@ class Settings(BaseSettings):
     )
     redis_url: SecretStr = Field(default=SecretStr("redis://localhost:6379/0"))
 
+    # S3-compatible object storage
+    s3_endpoint_url: str | None = None
+    s3_region: str = "us-east-1"
+    s3_bucket_name: str = "medicore-documents"
+    s3_access_key_id: SecretStr | None = None
+    s3_secret_access_key: SecretStr | None = None
+    s3_use_ssl: bool = True
+    s3_encryption_algorithm: Literal["AES256", "aws:kms"] = "AES256"
+    s3_kms_key_id: str | None = None
+
     # Security & API credentials
     secret_key: SecretStr = Field(default=SecretStr(DEFAULT_DEV_SECRET_KEY))
     llm_provider: Literal["openai", "anthropic", "google"] = "openai"
@@ -81,6 +91,8 @@ class Settings(BaseSettings):
         secret_fields = (
             "database_url",
             "redis_url",
+            "s3_access_key_id",
+            "s3_secret_access_key",
             "secret_key",
             "openai_api_key",
             "anthropic_api_key",

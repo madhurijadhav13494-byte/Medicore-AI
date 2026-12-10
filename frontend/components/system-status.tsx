@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Database, GitBranch, RefreshCw, Server, Cpu } from "lucide-react";
+import { Activity, Cpu, Database, GitBranch, HardDrive, RefreshCw, Server } from "lucide-react";
 
 interface DatabaseStatus {
   status: "ok" | "error";
@@ -13,6 +13,14 @@ interface DatabaseStatus {
 
 interface CacheStatus {
   status: "ok" | "error";
+  namespaces?: string[];
+  error?: string;
+}
+
+interface StorageStatus {
+  status: "ok" | "error";
+  bucket?: string;
+  encryption?: string;
   error?: string;
 }
 
@@ -30,6 +38,7 @@ interface SystemStatusPayload {
   database: DatabaseStatus;
   migrations?: MigrationStatus;
   cache: CacheStatus;
+  storage?: StorageStatus;
 }
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api";
@@ -84,8 +93,8 @@ export function SystemStatus() {
         <div>
           <h2 className="text-lg font-semibold">Live Infrastructure Status</h2>
           <p className="text-sm text-muted-foreground">
-            Real-time connectivity for backend API, PostgreSQL + pgvector, and
-            Redis cache.
+            Real-time connectivity for backend API, PostgreSQL + pgvector,
+            Redis cache, and S3 object storage.
           </p>
         </div>
         <button
@@ -115,7 +124,7 @@ export function SystemStatus() {
       )}
 
       {data && (
-        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div className="rounded-md border p-4" data-testid="status-backend">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-2 text-sm font-medium">
@@ -180,7 +189,31 @@ export function SystemStatus() {
               />
             </div>
             <p className="mt-2 text-xs text-muted-foreground">
-              {data.cache.error || "Session & rate-limit store"}
+              {data.cache.error ||
+                (data.cache.namespaces?.length
+                  ? `Stores: ${data.cache.namespaces.join(", ")}`
+                  : "Session, cache & queue store")}
+            </p>
+          </div>
+
+          <div className="rounded-md border p-4" data-testid="status-storage">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-2 text-sm font-medium">
+                <HardDrive className="h-4 w-4 text-muted-foreground" />
+                Object Storage
+              </span>
+              <StatusBadge
+                ok={data.storage?.status === "ok"}
+                label={
+                  data.storage?.status === "ok" ? "Connected" : "Disconnected"
+                }
+              />
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {data.storage?.error ||
+                (data.storage?.bucket
+                  ? `${data.storage.bucket} (${data.storage.encryption ?? "AES256"})`
+                  : "Tenant-scoped S3 storage")}
             </p>
           </div>
 
