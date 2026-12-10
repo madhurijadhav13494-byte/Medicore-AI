@@ -22,7 +22,7 @@ test("home page renders MediCore AI and live infrastructure status", async ({
   await expect(page.getByTestId("status-storage")).toContainText("Connected");
   await expect(page.getByTestId("status-migrations")).toContainText("Applied");
   await expect(page.getByTestId("status-migrations")).toContainText(
-    "0001_initial_foundation",
+    "0002_staff_departments",
   );
   await expect(page.getByTestId("status-worker")).toContainText("Online");
   await expect(page.getByTestId("status-worker")).toContainText("ARQ");
@@ -77,7 +77,7 @@ test("backend status endpoint reports healthy database and pgvector", async ({
   expect(body.database.status).toBe("ok");
   expect(body.database.pgvector_enabled).toBe(true);
   expect(body.migrations.status).toBe("ok");
-  expect(body.migrations.current_revision).toBe("0001_initial_foundation");
+  expect(body.migrations.current_revision).toBe("0002_staff_departments");
   expect(body.cache.status).toBe("ok");
   expect(body.cache.namespaces).toEqual(["session", "cache", "queue"]);
   expect(body.storage.status).toBe("ok");
@@ -91,8 +91,13 @@ test("backend status endpoint reports healthy database and pgvector", async ({
   expect(body.foundation.audit).toBe("append-only");
   expect(body.foundation.registered_models).toEqual(
     expect.arrayContaining([
+      "appointments",
       "audit_logs",
+      "departments",
+      "doctor_schedules",
       "hospitals",
+      "staff_attendance",
+      "staff_profiles",
       "user_sessions",
       "users",
     ]),

@@ -66,11 +66,36 @@ interface AuditLogListResponse {
   total: number;
 }
 
+interface DoctorWorkloadStats {
+  doctor_id: string;
+  doctor_name: string;
+  specialization: string | null;
+  department_name: string | null;
+  total_appointments: number;
+  scheduled_appointments: number;
+  completed_appointments: number;
+  cancelled_appointments: number;
+  scheduled_hours: number;
+  utilization_pct: number;
+  is_available: boolean;
+}
+
+interface HospitalWorkloadResponse {
+  hospital_id: string;
+  total_doctors: number;
+  total_staff: number;
+  total_appointments: number;
+  doctors: DoctorWorkloadStats[];
+}
+
 export default function HospitalAdminStaffPage() {
   const [overview, setOverview] = useState<AdminStaffOverview | null>(null);
+  const [workload, setWorkload] = useState<HospitalWorkloadResponse | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [consentVersion, setConsentVersion] = useState("1.0");
   const [retentionDays, setRetentionDays] = useState(2555);
+  const [deptName, setDeptName] = useState("");
+  const [deptCode, setDeptCode] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -79,11 +104,13 @@ export default function HospitalAdminStaffPage() {
     setLoading(true);
     setError(null);
     try {
-      const [overviewRes, auditRes] = await Promise.all([
+      const [overviewRes, auditRes, workloadRes] = await Promise.all([
         apiClient.get<AdminStaffOverview>("/v1/admin/staff/overview"),
         apiClient.get<AuditLogListResponse>("/v1/audit-logs?limit=50"),
+        apiClient.get<HospitalWorkloadResponse>("/v1/staff/workload").catch(() => null),
       ]);
       setOverview(overviewRes);
+      setWorkload(workloadRes);
       setConsentVersion(overviewRes.compliance.consent_policy_version);
       setRetentionDays(overviewRes.compliance.data_retention_days);
       setAuditLogs(auditRes.items);
@@ -118,6 +145,24 @@ export default function HospitalAdminStaffPage() {
       setAuditLogs(auditRes.items);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to update compliance policy");
+    }
+  }
+
+  async function handleCreateDepartment(e: React.FormEvent) {
+    e.preventDefault();
+    setMessage(null);
+    setError(null);
+    try {
+      await apiClient.post("/v1/departments", {
+        name: deptName,
+        code: deptCode,
+      });
+      setDeptName("");
+      setDeptCode("");
+      setMessage("Department created and persisted to hospital directory.");
+      await loadData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to create department");
     }
   }
 
@@ -257,6 +302,45 @@ export default function HospitalAdminStaffPage() {
                 </div>
               ))}
             </div>
+            <form
+              onSubmit={handleCreateDepartment}
+              className="mt-4 grid gap-3 border-t pt-4 sm:grid-cols-3 sm:items-end"
+            >
+              <div>
+                <label className="block text-sm font-medium" htmlFor="dept-name">
+                  New Department Name
+                </label>
+                <input
+                  id="dept-name"
+                  type="text"
+                  required
+                  value={deptName}
+                  onChange={(e) => setDeptName(e.target.value)}
+                  placeholder="Cardiology"
+                  className="mt-1 w-full rounded-md border px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium" htmlFor="dept-code">
+                  Department Code
+                </label>
+                <input
+                  id="dept-code"
+                  type="text"
+                  required
+                  value={deptCode}
+                  onChange={(e) => setDeptCode(e.target.value)}
+                  placeholder="CARDIO"
+                  className="mt-1 w-full rounded-md border px-3 py-2 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                className="rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted"
+              >
+                Add Department
+              </button>
+            </form>
           </section>
 
           <section data-testid="staff-shifts-section" className="rounded-lg border p-6">
@@ -292,19 +376,45 @@ export default function HospitalAdminStaffPage() {
           </section>
 
           <section data-testid="doctor-workload-section" className="rounded-lg border p-6">
-            <h2 className="text-lg font-semibold">Doctor Workload</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold">
+                Doctor Workload &amp; Appointment Statistics
+              </h2>
+              {workload && (
+                <span className="text-xs text-muted-foreground">
+                  Doctors: {workload.total_doctors} | Staff: {workload.total_staff} | Appointments:{" "}
+                  {workload.total_appointments}
+                </span>
+              )}
+            </div>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              {overview.doctor_workload.map((doc) => (
-                <div key={doc.user_id} className="rounded-md border p-4">
-                  <div className="font-medium">{doc.doctor_name}</div>
-                  <div className="text-xs text-muted-foreground">{doc.department}</div>
-                  <div className="mt-2 text-sm">
-                    Assigned Patients: <strong>{doc.assigned_patients}</strong> | Completed
-                    Encounters: <strong>{doc.completed_encounters}</strong> | Capacity:{" "}
-                    <strong>{doc.capacity_pct}%</strong>
-                  </div>
-                </div>
-              ))}
+              {workload && workload.doctors.length > 0
+                ? workload.doctors.map((doc) => (
+                    <div key={doc.doctor_id} className="rounded-md border p-4">
+                      <div className="font-medium">{doc.doctor_name}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {doc.department_name ?? "Unassigned"}
+                        {doc.specialization ? ` — ${doc.specialization}` : ""}
+                      </div>
+                      <div className="mt-2 text-sm">
+                        Appointments: <strong>{doc.total_appointments}</strong> (Scheduled:{" "}
+                        <strong>{doc.scheduled_appointments}</strong>, Completed:{" "}
+                        <strong>{doc.completed_appointments}</strong>) | Utilization:{" "}
+                        <strong>{doc.utilization_pct}%</strong>
+                      </div>
+                    </div>
+                  ))
+                : overview.doctor_workload.map((doc) => (
+                    <div key={doc.user_id} className="rounded-md border p-4">
+                      <div className="font-medium">{doc.doctor_name}</div>
+                      <div className="text-xs text-muted-foreground">{doc.department}</div>
+                      <div className="mt-2 text-sm">
+                        Assigned Patients: <strong>{doc.assigned_patients}</strong> | Completed
+                        Encounters: <strong>{doc.completed_encounters}</strong> | Capacity:{" "}
+                        <strong>{doc.capacity_pct}%</strong>
+                      </div>
+                    </div>
+                  ))}
             </div>
           </section>
 

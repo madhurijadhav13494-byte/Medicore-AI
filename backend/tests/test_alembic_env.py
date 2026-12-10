@@ -15,14 +15,14 @@ ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
 ALEMBIC_ENV = BACKEND_DIR / "alembic" / "env.py"
 
 
-def test_alembic_script_directory_has_initial_foundation_head() -> None:
+def test_alembic_script_directory_has_staff_departments_head() -> None:
     cfg = Config(str(ALEMBIC_INI))
     cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0001_initial_foundation"]
-    head_rev = script.get_revision("0001_initial_foundation")
+    assert script.get_heads() == ["0002_staff_departments"]
+    head_rev = script.get_revision("0002_staff_departments")
     assert head_rev is not None
-    assert head_rev.down_revision == "0001_enable_pgvector"
+    assert head_rev.down_revision == "0001_initial_foundation"
 
 
 def test_alembic_offline_sql_enables_pgvector(capsys: pytest.CaptureFixture[str]) -> None:
@@ -42,6 +42,12 @@ def test_alembic_offline_sql_enables_pgvector(capsys: pytest.CaptureFixture[str]
     assert "CREATE TABLE users" in sql_text
     assert "CREATE TABLE user_sessions" in sql_text
     assert "CREATE TABLE audit_logs" in sql_text
+    assert "0002_staff_departments" in sql_text
+    assert "CREATE TABLE departments" in sql_text
+    assert "CREATE TABLE staff_profiles" in sql_text
+    assert "CREATE TABLE doctor_schedules" in sql_text
+    assert "CREATE TABLE staff_attendance" in sql_text
+    assert "CREATE TABLE appointments" in sql_text
     assert "prevent_audit_logs_mutation" in sql_text
     assert "BEFORE UPDATE OR DELETE ON audit_logs" in sql_text
     assert "BEFORE TRUNCATE ON audit_logs" in sql_text

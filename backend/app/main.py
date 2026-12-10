@@ -26,11 +26,16 @@ from app.db.session import (
     dispose_engine,
 )
 from app.db.storage import check_storage_health
+from app.modules.appointments import models as appointments_models  # noqa: F401
+from app.modules.appointments.router import router as appointments_router
 from app.modules.auth import models as auth_models  # noqa: F401
 from app.modules.auth.router import router as auth_router
 from app.modules.auth.service import SqlAlchemyAuthStore, ensure_dev_seed_data
 from app.modules.emr.router import router as emr_router
 from app.modules.patients.router import router as patients_router
+from app.modules.staff import models as staff_models  # noqa: F401
+from app.modules.staff.router import router as staff_router
+from app.modules.staff.service import ensure_staff_seed_data
 from app.workers.worker import check_worker_health
 
 logger = logging.getLogger(__name__)
@@ -83,6 +88,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         try:
             async with AsyncSessionLocal() as session:
                 await ensure_dev_seed_data(SqlAlchemyAuthStore(session), settings)
+                await ensure_staff_seed_data(session)
         except Exception as exc:
             logger.debug("Skipping dev seed data initialization: %s", exc)
     yield
@@ -282,6 +288,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router, prefix=resolved_settings.api_v1_prefix)
     application.include_router(patients_router, prefix=resolved_settings.api_v1_prefix)
     application.include_router(emr_router, prefix=resolved_settings.api_v1_prefix)
+    application.include_router(staff_router, prefix=resolved_settings.api_v1_prefix)
+    application.include_router(appointments_router, prefix=resolved_settings.api_v1_prefix)
 
     return application
 

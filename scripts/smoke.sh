@@ -46,7 +46,7 @@ echo "Checking Backend database (pgvector), migrations & cache status via Nginx 
 STATUS_PAYLOAD="$(curl -fsS "${NGINX_URL}/api/v1/status")"
 echo "$STATUS_PAYLOAD" | grep -q '"status":"ok"'
 echo "$STATUS_PAYLOAD" | grep -q '"pgvector_enabled":true'
-echo "$STATUS_PAYLOAD" | grep -q '"current_revision":"0001_initial_foundation"'
+echo "$STATUS_PAYLOAD" | grep -q '"current_revision":"0002_staff_departments"'
 echo "$STATUS_PAYLOAD" | grep -Eq '"cache":\{[^}]*"status":"ok"'
 echo "$STATUS_PAYLOAD" | grep -q '"namespaces":\["session","cache","queue"\]'
 echo "$STATUS_PAYLOAD" | grep -Eq '"storage":\{[^}]*"status":"ok"'
@@ -105,6 +105,9 @@ ADMIN_LOGIN="$(curl -fsS -X POST "${NGINX_URL}/api/v1/auth/login" \
   -d '{"email":"admin@medicore.local","password":"AdminPass!123"}')"
 ADMIN_TOKEN="$(printf '%s' "$ADMIN_LOGIN" | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")"
 curl -fsS "${NGINX_URL}/api/v1/admin/staff/overview" -H "Authorization: Bearer ${ADMIN_TOKEN}" | grep -q '"departments"'
+curl -fsS "${NGINX_URL}/api/v1/departments" -H "Authorization: Bearer ${ADMIN_TOKEN}" | grep -q '"GENMED"'
+curl -fsS "${NGINX_URL}/api/v1/doctors" -H "Authorization: Bearer ${ADMIN_TOKEN}" | grep -q '"Internal Medicine"'
+curl -fsS "${NGINX_URL}/api/v1/staff/workload" -H "Authorization: Bearer ${ADMIN_TOKEN}" | grep -q '"total_doctors"'
 curl -fsS "${NGINX_URL}/api/v1/tenants/compliance" -H "Authorization: Bearer ${ADMIN_TOKEN}" | grep -q '"data_retention_days"'
 curl -fsS "${NGINX_URL}/api/v1/audit-logs" -H "Authorization: Bearer ${ADMIN_TOKEN}" | grep -q '"items"'
 
