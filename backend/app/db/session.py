@@ -119,6 +119,30 @@ async def check_database_health(
         }
 
 
+async def check_migration_status(
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+) -> dict[str, Any]:
+    """Return the current Alembic migration revision recorded in the database."""
+    factory = session_factory or AsyncSessionLocal
+    try:
+        async with factory() as session:
+            result = await session.execute(
+                text("SELECT version_num FROM alembic_version LIMIT 1")
+            )
+            revision = result.scalar_one_or_none()
+        return {
+            "status": "ok" if revision else "pending",
+            "current_revision": revision,
+        }
+    except Exception as exc:
+        logger.warning("Migration status check failed: %s", exc)
+        return {
+            "status": "error",
+            "current_revision": None,
+            "error": str(exc),
+        }
+
+
 async def dispose_engine() -> None:
     """Dispose the module-level SQLAlchemy async engine."""
     await engine.dispose()

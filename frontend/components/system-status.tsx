@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Database, RefreshCw, Server, Cpu } from "lucide-react";
+import { Activity, Database, GitBranch, RefreshCw, Server, Cpu } from "lucide-react";
 
 interface DatabaseStatus {
   status: "ok" | "error";
@@ -16,12 +16,19 @@ interface CacheStatus {
   error?: string;
 }
 
+interface MigrationStatus {
+  status: "ok" | "pending" | "error";
+  current_revision: string | null;
+  error?: string;
+}
+
 interface SystemStatusPayload {
   status: "ok" | "degraded";
   service: string;
   version: string;
   environment: string;
   database: DatabaseStatus;
+  migrations?: MigrationStatus;
   cache: CacheStatus;
 }
 
@@ -108,7 +115,7 @@ export function SystemStatus() {
       )}
 
       {data && (
-        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <div className="rounded-md border p-4" data-testid="status-backend">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-2 text-sm font-medium">
@@ -174,6 +181,30 @@ export function SystemStatus() {
             </div>
             <p className="mt-2 text-xs text-muted-foreground">
               {data.cache.error || "Session & rate-limit store"}
+            </p>
+          </div>
+
+          <div className="rounded-md border p-4" data-testid="status-migrations">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-2 text-sm font-medium">
+                <GitBranch className="h-4 w-4 text-muted-foreground" />
+                Migrations
+              </span>
+              <StatusBadge
+                ok={data.migrations?.status === "ok"}
+                label={
+                  data.migrations?.status === "ok"
+                    ? "Applied"
+                    : data.migrations?.status === "pending"
+                      ? "Pending"
+                      : "Error"
+                }
+              />
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {data.migrations?.current_revision
+                ? `Revision: ${data.migrations.current_revision}`
+                : data.migrations?.error || "No revision applied"}
             </p>
           </div>
         </div>

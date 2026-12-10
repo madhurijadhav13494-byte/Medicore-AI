@@ -123,6 +123,34 @@ async def test_check_database_health_handles_connection_failure() -> None:
     assert "postgres unavailable" in status["error"]
 
 
+async def test_check_migration_status_success() -> None:
+    revision_result = MagicMock()
+    revision_result.scalar_one_or_none.return_value = "0001_enable_pgvector"
+
+    mock_session = AsyncMock(spec=AsyncSession)
+    mock_session.execute.return_value = revision_result
+
+    mock_cm = AsyncMock()
+    mock_cm.__aenter__.return_value = mock_session
+    mock_cm.__aexit__.return_value = False
+
+    status = await db_session.check_migration_status(session_factory=lambda: mock_cm)
+    assert status == {
+        "status": "ok",
+        "current_revision": "0001_enable_pgvector",
+    }
+
+
+async def test_check_migration_status_handles_error() -> None:
+    mock_cm = AsyncMock()
+    mock_cm.__aenter__.side_effect = RuntimeError("alembic_version missing")
+
+    status = await db_session.check_migration_status(session_factory=lambda: mock_cm)
+    assert status["status"] == "error"
+    assert status["current_revision"] is None
+    assert "alembic_version missing" in status["error"]
+
+
 def test_system_status_endpoint_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "app.main.check_database_health",
@@ -132,6 +160,15 @@ def test_system_status_endpoint_ok(monkeypatch: pytest.MonkeyPatch) -> None:
                 "dialect": "postgresql+asyncpg",
                 "pgvector_enabled": True,
                 "pgvector_version": "0.8.0",
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "app.main.check_migration_status",
+        AsyncMock(
+            return_value={
+                "status": "ok",
+                "current_revision": "0001_enable_pgvector",
             }
         ),
     )
@@ -146,6 +183,8 @@ def test_system_status_endpoint_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = response.json()
     assert payload["status"] == "ok"
     assert payload["database"]["pgvector_enabled"] is True
+    assert payload["migrations"]["status"] == "ok"
+    assert payload["migrations"]["current_revision"] == "0001_enable_pgvector"
     assert payload["cache"]["status"] == "ok"
 
 
@@ -163,6 +202,16 @@ def test_system_status_endpoint_degraded_returns_503(monkeypatch: pytest.MonkeyP
         ),
     )
     monkeypatch.setattr(
+        "app.main.check_migration_status",
+        AsyncMock(
+            return_value={
+                "status": "error",
+                "current_revision": None,
+                "error": "connection refused",
+            }
+        ),
+    )
+    monkeypatch.setattr(
         "app.main._check_redis_health",
         AsyncMock(return_value={"status": "ok"}),
     )
@@ -173,3 +222,4 @@ def test_system_status_endpoint_degraded_returns_503(monkeypatch: pytest.MonkeyP
     payload = response.json()
     assert payload["status"] == "degraded"
     assert payload["database"]["status"] == "error"
+    assert payload["migrations"]["status"] == "error"

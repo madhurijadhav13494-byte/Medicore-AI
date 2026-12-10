@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
 from app.core.config import Settings, get_settings
-from app.db.session import check_database_health, dispose_engine
+from app.db.session import check_database_health, check_migration_status, dispose_engine
 
 _settings = get_settings()
 
@@ -71,10 +71,15 @@ async def service_info(settings: Settings = Depends(get_settings)) -> dict[str, 
 
 @app.get("/api/v1/status")
 async def system_status(settings: Settings = Depends(get_settings)) -> JSONResponse:  # noqa: B008
-    """Return real-time backend, PostgreSQL/pgvector, and Redis connectivity status."""
+    """Return real-time backend, PostgreSQL/pgvector, migrations, and Redis connectivity status."""
     db_status = await check_database_health()
+    migration_status = await check_migration_status()
     cache_status = await _check_redis_health(settings)
-    overall_ok = db_status["status"] == "ok" and cache_status["status"] == "ok"
+    overall_ok = (
+        db_status["status"] == "ok"
+        and migration_status["status"] == "ok"
+        and cache_status["status"] == "ok"
+    )
     return JSONResponse(
         status_code=200 if overall_ok else 503,
         content={
@@ -83,6 +88,7 @@ async def system_status(settings: Settings = Depends(get_settings)) -> JSONRespo
             "version": settings.app_version,
             "environment": settings.environment,
             "database": db_status,
+            "migrations": migration_status,
             "cache": cache_status,
         },
     )
