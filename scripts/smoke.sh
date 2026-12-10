@@ -34,6 +34,11 @@ curl -fsS "${NGINX_URL}/nginx-health" | grep -q '"status":"ok"'
 echo "Checking Backend via Nginx reverse proxy at ${NGINX_URL}/api/health"
 curl -fsS "${NGINX_URL}/api/health" | grep -q '"status":"ok"'
 
+echo "Checking Backend config info via Nginx at ${NGINX_URL}/api/v1/info"
+INFO_PAYLOAD="$(curl -fsS "${NGINX_URL}/api/v1/info")"
+echo "$INFO_PAYLOAD" | grep -q '"name":"MediCore AI"'
+echo "$INFO_PAYLOAD" | grep -q '"environment"'
+
 echo "Checking Frontend via Nginx reverse proxy at ${NGINX_URL}/"
 curl -fsS "${NGINX_URL}/" | grep -q "MediCore AI"
 
