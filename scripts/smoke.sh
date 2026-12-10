@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+resolve_url() {
+    local var_name="$1"
+    local service="$2"
+    local port="$3"
+    local val="${!var_name:-}"
+    if [ -n "$val" ]; then
+        echo "$val"
+        return 0
+    fi
+    local mapped
+    mapped="$(docker compose port "$service" "$port" 2>/dev/null | head -n 1 || true)"
+    if [ -n "$mapped" ]; then
+        echo "http://${mapped/0.0.0.0/127.0.0.1}"
+        return 0
+    fi
+    echo ""
+}
+
+NGINX_URL="$(resolve_url AIDLC_URL_NGINX nginx 80)"
+BACKEND_URL="$(resolve_url AIDLC_URL_BACKEND backend 8000)"
+FRONTEND_URL="$(resolve_url AIDLC_URL_FRONTEND frontend 3000)"
+
+if [ -z "$NGINX_URL" ]; then
+    echo "ERROR: Could not resolve NGINX URL (AIDLC_URL_NGINX or docker compose port nginx 80)" >&2
+    exit 1
+fi
+
+echo "Checking Nginx health at ${NGINX_URL}/nginx-health"
+curl -fsS "${NGINX_URL}/nginx-health" | grep -q '"status":"ok"'
+
+echo "Checking Backend via Nginx reverse proxy at ${NGINX_URL}/api/health"
+curl -fsS "${NGINX_URL}/api/health" | grep -q '"status":"ok"'
+
+echo "Checking Frontend via Nginx reverse proxy at ${NGINX_URL}/"
+curl -fsS "${NGINX_URL}/" | grep -q "MediCore AI"
+
+if [ -n "$BACKEND_URL" ]; then
+    echo "Checking Backend direct health at ${BACKEND_URL}/health"
+    curl -fsS "${BACKEND_URL}/health" | grep -q '"status":"ok"'
+fi
+
+if [ -n "$FRONTEND_URL" ]; then
+    echo "Checking Frontend direct health at ${FRONTEND_URL}/health"
+    curl -fsS "${FRONTEND_URL}/health" | grep -q '"status":"ok"'
+fi
+
+# Verify HTTPS/TLS listener on nginx
+NGINX_HTTPS_ADDR="$(docker compose port nginx 443 2>/dev/null | head -n 1 || true)"
+if [ -n "$NGINX_HTTPS_ADDR" ]; then
+    NGINX_HTTPS_URL="https://${NGINX_HTTPS_ADDR/0.0.0.0/127.0.0.1}"
+    echo "Checking Nginx TLS endpoint at ${NGINX_HTTPS_URL}/nginx-health"
+    curl -fsSk "${NGINX_HTTPS_URL}/nginx-health" | grep -q '"tls":true'
+fi
+
+echo "All MediCore AI smoke checks passed!"
