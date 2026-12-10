@@ -68,6 +68,23 @@ curl -fsS "${NGINX_URL}/api/docs" | grep -q "Swagger UI"
 
 echo "Checking Frontend via Nginx reverse proxy at ${NGINX_URL}/"
 curl -fsS "${NGINX_URL}/" | grep -q "MediCore AI"
+curl -fsS "${NGINX_URL}/login" | grep -q "Authentication"
+
+echo "Checking Auth, Tenant Isolation, and RBAC via Nginx at ${NGINX_URL}/api/v1"
+SA_LOGIN="$(curl -fsS -X POST "${NGINX_URL}/api/v1/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"superadmin@medicore.local","password":"SuperAdmin!123"}')"
+SA_TOKEN="$(printf '%s' "$SA_LOGIN" | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")"
+curl -fsS "${NGINX_URL}/api/v1/tenants" -H "Authorization: Bearer ${SA_TOKEN}" | grep -q "medicore-demo"
+SA_PHI_CODE="$(curl -s -o /dev/null -w "%{http_code}" "${NGINX_URL}/api/v1/patients" -H "Authorization: Bearer ${SA_TOKEN}")"
+test "$SA_PHI_CODE" = "403"
+
+DOC_LOGIN="$(curl -fsS -X POST "${NGINX_URL}/api/v1/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"doctor@medicore.local","password":"DoctorPass!123"}')"
+DOC_TOKEN="$(printf '%s' "$DOC_LOGIN" | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")"
+curl -fsS "${NGINX_URL}/api/v1/users/me" -H "Authorization: Bearer ${DOC_TOKEN}" | grep -q '"role":"doctor"'
+curl -fsS "${NGINX_URL}/api/v1/patients" -H "Authorization: Bearer ${DOC_TOKEN}" | grep -q '\['
 
 if [ -n "$BACKEND_URL" ]; then
     echo "Checking Backend direct health at ${BACKEND_URL}/health"

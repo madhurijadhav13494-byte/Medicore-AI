@@ -19,9 +19,18 @@ from app.core.logging import (
 from app.core.security import Role
 from app.db.base import Base
 from app.db.redis import check_redis_health, dispose_redis
-from app.db.session import check_database_health, check_migration_status, dispose_engine
+from app.db.session import (
+    AsyncSessionLocal,
+    check_database_health,
+    check_migration_status,
+    dispose_engine,
+)
 from app.db.storage import check_storage_health
 from app.modules.auth import models as auth_models  # noqa: F401
+from app.modules.auth.router import router as auth_router
+from app.modules.auth.service import SqlAlchemyAuthStore, ensure_dev_seed_data
+from app.modules.emr.router import router as emr_router
+from app.modules.patients.router import router as patients_router
 from app.workers.worker import check_worker_health
 
 logger = logging.getLogger(__name__)
@@ -69,6 +78,13 @@ def _build_error_payload(
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Manage application startup and graceful resource disposal."""
+    settings = get_settings()
+    if settings.environment != "production":
+        try:
+            async with AsyncSessionLocal() as session:
+                await ensure_dev_seed_data(SqlAlchemyAuthStore(session), settings)
+        except Exception as exc:
+            logger.debug("Skipping dev seed data initialization: %s", exc)
     yield
     await dispose_redis()
     await dispose_engine()
@@ -262,6 +278,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 },
             },
         )
+
+    application.include_router(auth_router, prefix=resolved_settings.api_v1_prefix)
+    application.include_router(patients_router, prefix=resolved_settings.api_v1_prefix)
+    application.include_router(emr_router, prefix=resolved_settings.api_v1_prefix)
 
     return application
 

@@ -98,3 +98,19 @@ test("backend status endpoint reports healthy database and pgvector", async ({
     ]),
   );
 });
+
+test("user can navigate from home page to auth portal and sign in", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByTestId("nav-auth-portal").click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.locator("h1")).toContainText("Authentication & RBAC Portal");
+
+  await page.getByPlaceholder("doctor@medicore.local").fill("doctor@medicore.local");
+  await page.locator('input[type="password"]').fill("DoctorPass!123");
+  await page.locator("form").getByRole("button", { name: "Sign In" }).click();
+
+  await expect(page.getByTestId("authenticated-role-panel")).toBeVisible();
+  await expect(page.getByTestId("current-user-role")).toHaveText("doctor");
+});
