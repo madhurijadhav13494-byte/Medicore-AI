@@ -103,6 +103,16 @@ export default function HospitalAdminStaffPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
+    if (!apiClient.getAccessToken()) {
+      setOverview(null);
+      setWorkload(null);
+      setAuditLogs([]);
+      setError(
+        "Sign in as a Hospital Admin (admin@medicore.local) to manage staff and view audit logs.",
+      );
+      setLoading(false);
+      return;
+    }
     try {
       const [overviewRes, auditRes, workloadRes] = await Promise.all([
         apiClient.get<AdminStaffOverview>("/v1/admin/staff/overview"),
@@ -117,7 +127,7 @@ export default function HospitalAdminStaffPage() {
     } catch (err) {
       setOverview(null);
       setError(
-        err instanceof ApiError
+        err instanceof ApiError && err.status !== 401
           ? err.message
           : "Sign in as a Hospital Admin (admin@medicore.local) to manage staff and view audit logs.",
       );

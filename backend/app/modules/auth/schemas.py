@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.core.security import Role
 
@@ -70,7 +70,11 @@ class TenantResponse(BaseModel):
 class RegisterRequest(BaseModel):
     """User registration payload scoped to a hospital tenant."""
 
-    hospital_id: str = Field(min_length=1, max_length=128)
+    hospital_id: str = Field(
+        min_length=1,
+        max_length=128,
+        validation_alias=AliasChoices("hospital_id", "hospital_slug"),
+    )
     email: str
     password: str = Field(min_length=8, max_length=128)
     full_name: str = Field(min_length=1, max_length=255)

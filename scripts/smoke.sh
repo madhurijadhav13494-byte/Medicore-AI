@@ -46,7 +46,7 @@ echo "Checking Backend database (pgvector), migrations & cache status via Nginx 
 STATUS_PAYLOAD="$(curl -fsS "${NGINX_URL}/api/v1/status")"
 echo "$STATUS_PAYLOAD" | grep -q '"status":"ok"'
 echo "$STATUS_PAYLOAD" | grep -q '"pgvector_enabled":true'
-echo "$STATUS_PAYLOAD" | grep -q '"current_revision":"0002_staff_departments"'
+echo "$STATUS_PAYLOAD" | grep -q '"current_revision":"0003_patients_appointments_emr"'
 echo "$STATUS_PAYLOAD" | grep -Eq '"cache":\{[^}]*"status":"ok"'
 echo "$STATUS_PAYLOAD" | grep -q '"namespaces":\["session","cache","queue"\]'
 echo "$STATUS_PAYLOAD" | grep -Eq '"storage":\{[^}]*"status":"ok"'
@@ -70,6 +70,8 @@ echo "Checking Frontend via Nginx reverse proxy at ${NGINX_URL}/"
 curl -fsS "${NGINX_URL}/" | grep -q "MediCore AI"
 curl -fsS "${NGINX_URL}/login" | grep -q "Authentication"
 curl -fsS "${NGINX_URL}/admin/staff" | grep -q "Hospital Admin"
+curl -fsS "${NGINX_URL}/patients" | grep -q "Patient Intake"
+curl -fsS "${NGINX_URL}/clinical/appointments-emr" | grep -q "Appointment Calendar"
 
 echo "Checking Auth, Tenant Isolation, and RBAC via Nginx at ${NGINX_URL}/api/v1"
 SA_LOGIN="$(curl -fsS -X POST "${NGINX_URL}/api/v1/auth/login" \
@@ -86,6 +88,24 @@ DOC_LOGIN="$(curl -fsS -X POST "${NGINX_URL}/api/v1/auth/login" \
 DOC_TOKEN="$(printf '%s' "$DOC_LOGIN" | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")"
 curl -fsS "${NGINX_URL}/api/v1/users/me" -H "Authorization: Bearer ${DOC_TOKEN}" | grep -q '"role":"doctor"'
 curl -fsS "${NGINX_URL}/api/v1/patients" -H "Authorization: Bearer ${DOC_TOKEN}" | grep -q '\['
+
+echo "Checking Patient Intake, Document Upload, Search, and Timeline via Nginx"
+PAT_CREATED="$(curl -fsS -X POST "${NGINX_URL}/api/v1/patients" \
+  -H "Authorization: Bearer ${DOC_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"full_name":"Smoke Test Patient","date_of_birth":"1991-03-10","blood_group":"O+","allergies":["Latex"],"existing_conditions":["Asthma"]}')"
+PAT_ID="$(printf '%s' "$PAT_CREATED" | python3 -c "import sys,json; print(json.load(sys.stdin)['id'])")"
+printf '%s' "$PAT_CREATED" | grep -q '"patient_number":"PAT-'
+curl -fsS "${NGINX_URL}/api/v1/patients?q=Smoke+Test+Patient" -H "Authorization: Bearer ${DOC_TOKEN}" | grep -q "$PAT_ID"
+curl -fsS -X PATCH "${NGINX_URL}/api/v1/patients/${PAT_ID}" \
+  -H "Authorization: Bearer ${DOC_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"medications":["Albuterol"]}' | grep -q '"Albuterol"'
+curl -fsS -X POST "${NGINX_URL}/api/v1/patients/${PAT_ID}/documents" \
+  -H "Authorization: Bearer ${DOC_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Smoke Lab Report","document_type":"lab_report","file_name":"smoke.txt","content_type":"text/plain"}' | grep -q '"Smoke Lab Report"'
+curl -fsS "${NGINX_URL}/api/v1/patients/${PAT_ID}/timeline" -H "Authorization: Bearer ${DOC_TOKEN}" | grep -q '"medical_document"'
 
 echo "Checking EMR immutable version history via Nginx at ${NGINX_URL}/api/v1/emr"
 EMR_V1="$(curl -fsS -X POST "${NGINX_URL}/api/v1/emr/records" \

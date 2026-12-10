@@ -22,7 +22,7 @@ test("home page renders MediCore AI and live infrastructure status", async ({
   await expect(page.getByTestId("status-storage")).toContainText("Connected");
   await expect(page.getByTestId("status-migrations")).toContainText("Applied");
   await expect(page.getByTestId("status-migrations")).toContainText(
-    "0002_staff_departments",
+    "0003_patients_appointments_emr",
   );
   await expect(page.getByTestId("status-worker")).toContainText("Online");
   await expect(page.getByTestId("status-worker")).toContainText("ARQ");
@@ -77,7 +77,7 @@ test("backend status endpoint reports healthy database and pgvector", async ({
   expect(body.database.status).toBe("ok");
   expect(body.database.pgvector_enabled).toBe(true);
   expect(body.migrations.status).toBe("ok");
-  expect(body.migrations.current_revision).toBe("0002_staff_departments");
+  expect(body.migrations.current_revision).toBe("0003_patients_appointments_emr");
   expect(body.cache.status).toBe("ok");
   expect(body.cache.namespaces).toEqual(["session", "cache", "queue"]);
   expect(body.storage.status).toBe("ok");
@@ -96,6 +96,11 @@ test("backend status endpoint reports healthy database and pgvector", async ({
       "departments",
       "doctor_schedules",
       "hospitals",
+      "medical_documents",
+      "medical_record_versions",
+      "medical_records",
+      "patients",
+      "prescriptions",
       "staff_attendance",
       "staff_profiles",
       "user_sessions",
@@ -141,4 +146,46 @@ test("hospital admin can navigate from home page to staff, compliance, and audit
   await expect(page.getByTestId("staff-shifts-section")).toBeVisible();
   await expect(page.getByTestId("doctor-workload-section")).toBeVisible();
   await expect(page.getByTestId("audit-logs-section")).toBeVisible();
+});
+
+test("user can navigate from home page to patients and appointments-emr workspaces", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByTestId("nav-patients").click();
+  await expect(page).toHaveURL(/\/patients$/);
+  await expect(page.getByTestId("patient-registration-section")).toBeVisible();
+  await expect(page.getByTestId("patient-directory-section")).toBeVisible();
+
+  await page.goto("/");
+  await page.getByTestId("nav-clinical-appointments").click();
+  await expect(page).toHaveURL(/\/clinical\/appointments-emr$/);
+  await expect(page.getByTestId("appointment-booking-section")).toBeVisible();
+  await expect(page.getByTestId("emr-workspace-section")).toBeVisible();
+});
+
+test("unauthenticated admin staff visit avoids 401 calls and user can register without validation error", async ({
+  page,
+}) => {
+  const unauthorizedUrls: string[] = [];
+  page.on("response", (response) => {
+    if (response.status() === 401) {
+      unauthorizedUrls.push(response.url());
+    }
+  });
+
+  await page.goto("/admin/staff");
+  await expect(page.getByTestId("admin-error-banner")).toBeVisible();
+  await expect(page.getByTestId("admin-error-banner")).toContainText("Sign in");
+  expect(unauthorizedUrls).toEqual([]);
+
+  await page.goto("/login");
+  await page.getByRole("button", { name: "Register" }).click();
+  const uniqueEmail = `smoke.reg.${Date.now()}@medicore.local`;
+  await page.getByPlaceholder("Jane Doe").fill("Smoke Test User");
+  await page.getByPlaceholder("jane@medicore.local").fill(uniqueEmail);
+  await page.locator('input[type="password"]').fill("SmokePass!123");
+  await page.getByRole("button", { name: "Create Account" }).click();
+
+  await expect(page.locator("h2")).toContainText("Verify Account");
 });

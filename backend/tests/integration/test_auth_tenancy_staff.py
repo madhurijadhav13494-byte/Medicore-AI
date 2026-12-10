@@ -375,3 +375,42 @@ def test_emr_immutable_version_updates_and_admin_compliance_overview(test_contex
     actions = {item["action"] for item in logs.json()["items"]}
     assert "compliance.policy_updated" in actions
     assert "data.read" in actions
+
+
+def test_register_accepts_hospital_slug_and_hospital_id(test_context) -> None:
+    """Registration accepts both hospital_id and hospital_slug without validation error."""
+    client, store, _sa_id = test_context
+    demo_id = uuid.uuid4()
+    store.hospitals[demo_id] = Hospital(
+        id=demo_id,
+        name="MediCore Demo",
+        slug="medicore-demo",
+        status=HospitalStatus.ACTIVE.value,
+    )
+
+    res_by_id_slug = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "nurse.slug1@medicore.test",
+            "password": "NursePassword!123",
+            "full_name": "Nurse Slug One",
+            "hospital_id": "medicore-demo",
+            "role": "nurse",
+        },
+    )
+    assert res_by_id_slug.status_code == 201
+    assert res_by_id_slug.json()["email"] == "nurse.slug1@medicore.test"
+
+    res_by_alias = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "nurse.slug2@medicore.test",
+            "password": "NursePassword!123",
+            "full_name": "Nurse Slug Two",
+            "hospital_slug": "medicore-demo",
+            "role": "nurse",
+        },
+    )
+    assert res_by_alias.status_code == 201
+    assert res_by_alias.json()["email"] == "nurse.slug2@medicore.test"
+    assert res_by_alias.json()["hospital_id"] == res_by_id_slug.json()["hospital_id"]

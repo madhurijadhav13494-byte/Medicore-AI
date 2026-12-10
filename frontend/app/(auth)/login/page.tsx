@@ -128,7 +128,7 @@ export default function AuthPortalPage() {
           email: regEmail,
           password: regPassword,
           full_name: regFullName,
-          hospital_slug: regHospitalSlug,
+          hospital_id: regHospitalSlug,
           role: regRole,
         },
         { skipAuth: true },

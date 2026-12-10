@@ -37,6 +37,20 @@ export default function HomePage() {
           >
             Admin Staff &amp; Audit
           </Link>
+          <Link
+            href="/patients"
+            data-testid="nav-patients"
+            className="rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted"
+          >
+            Patients &amp; Timeline
+          </Link>
+          <Link
+            href="/clinical/appointments-emr"
+            data-testid="nav-clinical-appointments"
+            className="rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted"
+          >
+            Appointments &amp; EMR
+          </Link>
         </nav>
       </div>
       <SystemStatus />
