@@ -1,4 +1,4 @@
-// File: /AIDLC/aiprojects/projects/medicore-ai/frontend/app/health/route.ts
+// File: /Users/aurelia/AIDLC/aiprojects/projects/medicore-ai/frontend/app/health/route.ts
 import * as entry from '../../../../app/health/route.js'
 import type { NextRequest } from 'next/server.js'
 
