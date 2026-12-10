@@ -194,6 +194,10 @@ def test_status_endpoint_reports_registered_auth_models(
             }
         ),
     )
+    monkeypatch.setattr(
+        "app.main.check_worker_health",
+        AsyncMock(return_value={"status": "ok", "backend": "arq"}),
+    )
 
     client = TestClient(app)
     response = client.get("/api/v1/status")

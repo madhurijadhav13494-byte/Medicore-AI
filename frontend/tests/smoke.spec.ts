@@ -24,6 +24,8 @@ test("home page renders MediCore AI and live infrastructure status", async ({
   await expect(page.getByTestId("status-migrations")).toContainText(
     "0001_initial_foundation",
   );
+  await expect(page.getByTestId("status-worker")).toContainText("Online");
+  await expect(page.getByTestId("status-worker")).toContainText("ARQ");
   await expect(page.getByTestId("status-foundation")).toContainText(
     "8 RBAC Roles",
   );
@@ -33,6 +35,29 @@ test("home page renders MediCore AI and live infrastructure status", async ({
   await expect(page.getByTestId("status-foundation")).toContainText(
     "audit_logs",
   );
+  await expect(page.getByTestId("status-api-client")).toContainText(
+    "React Query + JWT Refresh",
+  );
+});
+
+test("home page refreshes status through React Query and apiClient", async ({
+  page,
+}) => {
+  let statusRequests = 0;
+  page.on("request", (req) => {
+    if (req.url().includes("/api/v1/status") && req.method() === "GET") {
+      statusRequests += 1;
+    }
+  });
+
+  await page.goto("/");
+  await expect(page.getByTestId("status-backend")).toContainText("Online");
+  expect(statusRequests).toBeGreaterThanOrEqual(1);
+
+  const beforeRefresh = statusRequests;
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByTestId("status-backend")).toContainText("Online");
+  expect(statusRequests).toBeGreaterThan(beforeRefresh);
 });
 
 test("health endpoint returns ok", async ({ request }) => {
@@ -57,6 +82,9 @@ test("backend status endpoint reports healthy database and pgvector", async ({
   expect(body.cache.namespaces).toEqual(["session", "cache", "queue"]);
   expect(body.storage.status).toBe("ok");
   expect(body.storage.encryption).toBe("AES256");
+  expect(body.worker.status).toBe("ok");
+  expect(body.worker.backend).toBe("arq");
+  expect(body.worker.max_tries).toBeGreaterThanOrEqual(1);
   expect(body.foundation.logging).toBe("json");
   expect(body.foundation.tenancy).toBe("rls+prefix");
   expect(body.foundation.rbac_roles).toBe(8);

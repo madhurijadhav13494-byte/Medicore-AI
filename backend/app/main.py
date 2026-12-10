@@ -22,6 +22,7 @@ from app.db.redis import check_redis_health, dispose_redis
 from app.db.session import check_database_health, check_migration_status, dispose_engine
 from app.db.storage import check_storage_health
 from app.modules.auth import models as auth_models  # noqa: F401
+from app.workers.worker import check_worker_health
 
 logger = logging.getLogger(__name__)
 
@@ -225,16 +226,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def system_status(
         active_settings: Settings = Depends(get_settings),  # noqa: B008
     ) -> JSONResponse:
-        """Return real-time backend, PostgreSQL/pgvector, migrations, Redis, and S3 status."""
+        """Return real-time backend, DB/pgvector, migrations, Redis, S3, and worker status."""
         db_status = await check_database_health()
         migration_status = await check_migration_status()
         cache_status = await check_redis_health()
         storage_status = await check_storage_health(settings=active_settings)
+        worker_status = await check_worker_health(settings=active_settings)
         overall_ok = (
             db_status["status"] == "ok"
             and migration_status["status"] == "ok"
             and cache_status["status"] == "ok"
             and storage_status["status"] == "ok"
+            and worker_status["status"] == "ok"
         )
         return JSONResponse(
             status_code=200 if overall_ok else 503,
@@ -247,6 +250,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "migrations": migration_status,
                 "cache": cache_status,
                 "storage": storage_status,
+                "worker": worker_status,
                 "foundation": {
                     "logging": "json" if active_settings.log_json else "text",
                     "tenancy": "rls+prefix",

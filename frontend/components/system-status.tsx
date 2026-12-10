@@ -1,16 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
   Cpu,
   Database,
   GitBranch,
   HardDrive,
+  Layers,
   RefreshCw,
   Server,
   ShieldCheck,
 } from "lucide-react";
+import { apiClient } from "@/lib/api-client";
 
 interface DatabaseStatus {
   status: "ok" | "error";
@@ -39,6 +41,18 @@ interface MigrationStatus {
   error?: string;
 }
 
+interface WorkerStatus {
+  status: "ok" | "offline" | "error";
+  backend?: string;
+  queue_name?: string;
+  max_tries?: number;
+  pending_jobs?: number;
+  dlq_depth?: number;
+  worker_id?: string | null;
+  last_heartbeat?: string | null;
+  error?: string;
+}
+
 interface FoundationStatus {
   logging: string;
   tenancy: string;
@@ -62,10 +76,9 @@ interface SystemStatusPayload {
   migrations?: MigrationStatus;
   cache: CacheStatus;
   storage?: StorageStatus;
+  worker?: WorkerStatus;
   foundation?: FoundationStatus;
 }
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api";
 
 function StatusBadge({ ok, label }: { ok: boolean; label: string }) {
   return (
@@ -82,31 +95,19 @@ function StatusBadge({ ok, label }: { ok: boolean; label: string }) {
 }
 
 export function SystemStatus() {
-  const [data, setData] = useState<SystemStatusPayload | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const { data, error, isLoading, isFetching, refetch } = useQuery({
+    queryKey: ["system-status"],
+    queryFn: () =>
+      apiClient.get<SystemStatusPayload>("/v1/status", { skipAuth: true }),
+  });
 
-  const fetchStatus = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetch(`${API_BASE}/v1/status`, {
-        cache: "no-store",
-      });
-      const payload = (await response.json()) as SystemStatusPayload;
-      setData(payload);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Unable to reach backend status",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetchStatus();
-  }, [fetchStatus]);
+  const loading = isLoading || isFetching;
+  const errorMessage =
+    error instanceof Error
+      ? error.message
+      : error
+        ? "Unable to reach backend status"
+        : null;
 
   return (
     <section
@@ -121,23 +122,31 @@ export function SystemStatus() {
             Redis cache, and S3 object storage.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void fetchStatus()}
-          disabled={loading}
-          className="inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-accent disabled:opacity-50"
-        >
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-3">
+          <span
+            data-testid="status-api-client"
+            className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700"
+          >
+            React Query + JWT Refresh
+          </span>
+          <button
+            type="button"
+            onClick={() => void refetch()}
+            disabled={loading}
+            className="inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-accent disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        </div>
       </div>
 
-      {error && (
+      {errorMessage && (
         <div
           role="alert"
           className="mt-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800"
         >
-          Backend unreachable: {error}
+          Backend unreachable: {errorMessage}
         </div>
       )}
 
@@ -262,6 +271,23 @@ export function SystemStatus() {
               {data.migrations?.current_revision
                 ? `Revision: ${data.migrations.current_revision}`
                 : data.migrations?.error || "No revision applied"}
+            </p>
+          </div>
+
+          <div className="rounded-md border p-4" data-testid="status-worker">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-2 text-sm font-medium">
+                <Layers className="h-4 w-4 text-muted-foreground" />
+                Background Worker
+              </span>
+              <StatusBadge
+                ok={data.worker?.status === "ok"}
+                label={data.worker?.status === "ok" ? "Online" : "Offline"}
+              />
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {data.worker?.error ||
+                `ARQ · Queue: ${data.worker?.queue_name ?? "medicore:queue:arq"} · Retries: ${data.worker?.max_tries ?? 3} · Pending: ${data.worker?.pending_jobs ?? 0} · DLQ: ${data.worker?.dlq_depth ?? 0}`}
             </p>
           </div>
 

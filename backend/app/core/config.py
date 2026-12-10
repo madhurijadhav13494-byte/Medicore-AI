@@ -49,6 +49,13 @@ class Settings(BaseSettings):
     )
     redis_url: SecretStr = Field(default=SecretStr("redis://localhost:6379/0"))
 
+    # Background worker & retry queue (ARQ)
+    worker_queue_name: str = "medicore:queue:arq"
+    worker_max_tries: int = Field(default=3, ge=1, le=20)
+    worker_retry_delay_seconds: int = Field(default=5, ge=1)
+    worker_job_timeout_seconds: int = Field(default=300, ge=10)
+    worker_heartbeat_ttl_seconds: int = Field(default=45, ge=10)
+
     # S3-compatible object storage
     s3_endpoint_url: str | None = None
     s3_region: str = "us-east-1"

@@ -186,6 +186,10 @@ def test_system_status_endpoint_ok(monkeypatch: pytest.MonkeyPatch) -> None:
             }
         ),
     )
+    monkeypatch.setattr(
+        "app.main.check_worker_health",
+        AsyncMock(return_value={"status": "ok", "backend": "arq"}),
+    )
 
     client = TestClient(app)
     response = client.get("/api/v1/status")

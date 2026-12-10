@@ -180,10 +180,14 @@ def test_status_endpoint_includes_storage_field(monkeypatch: pytest.MonkeyPatch)
     async def ok_storage(**_kwargs: object) -> dict[str, object]:
         return {"status": "ok", "bucket": "medicore-documents", "encryption": "AES256"}
 
+    async def ok_worker(**_kwargs: object) -> dict[str, object]:
+        return {"status": "ok", "backend": "arq", "queue_name": "medicore:queue:arq"}
+
     monkeypatch.setattr("app.main.check_database_health", ok_db)
     monkeypatch.setattr("app.main.check_migration_status", ok_mig)
     monkeypatch.setattr("app.main.check_redis_health", ok_cache)
     monkeypatch.setattr("app.main.check_storage_health", ok_storage)
+    monkeypatch.setattr("app.main.check_worker_health", ok_worker)
 
     client = TestClient(app)
     response = client.get("/api/v1/status")

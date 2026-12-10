@@ -84,6 +84,37 @@ services:
       retries: 5
       start_period: 15s
 
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["sh", "-c", "exec arq app.workers.worker.WorkerSettings"]
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-medicore}:${POSTGRES_PASSWORD:-medicore_dev_password}@postgres:5432/${POSTGRES_DB:-medicore}
+      REDIS_URL: redis://redis:6379/0
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+      S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-medicore_minio}
+      S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-medicore_minio_password}
+      S3_BUCKET_NAME: ${S3_BUCKET_NAME:-medicore-documents}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_USE_SSL: "false"
+      S3_ENCRYPTION_ALGORITHM: ${S3_ENCRYPTION_ALGORITHM:-AES256}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import asyncio, sys; from app.workers.worker import check_worker_health; res = asyncio.run(check_worker_health()); sys.exit(0 if res['status'] == 'ok' else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
   frontend:
     build:
       context: ./frontend
@@ -118,6 +149,8 @@ services:
       backend:
         condition: service_healthy
       frontend:
+        condition: service_healthy
+      worker:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:80/nginx-health"]
