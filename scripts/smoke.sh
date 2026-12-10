@@ -39,6 +39,12 @@ INFO_PAYLOAD="$(curl -fsS "${NGINX_URL}/api/v1/info")"
 echo "$INFO_PAYLOAD" | grep -q '"name":"MediCore AI"'
 echo "$INFO_PAYLOAD" | grep -q '"environment"'
 
+echo "Checking Backend database (pgvector) & cache status via Nginx at ${NGINX_URL}/api/v1/status"
+STATUS_PAYLOAD="$(curl -fsS "${NGINX_URL}/api/v1/status")"
+echo "$STATUS_PAYLOAD" | grep -q '"status":"ok"'
+echo "$STATUS_PAYLOAD" | grep -q '"pgvector_enabled":true'
+echo "$STATUS_PAYLOAD" | grep -q '"cache":{"status":"ok"}'
+
 echo "Checking Frontend via Nginx reverse proxy at ${NGINX_URL}/"
 curl -fsS "${NGINX_URL}/" | grep -q "MediCore AI"
 

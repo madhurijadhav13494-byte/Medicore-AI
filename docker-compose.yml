@@ -65,6 +65,7 @@ services:
       PORT: 3000
       HOSTNAME: 0.0.0.0
       NEXT_PUBLIC_API_URL: /api
+      BACKEND_INTERNAL_URL: http://backend:8000
     ports:
       - "${AIDLC_FRONTEND_PORT:-0}:3000"
     depends_on:
