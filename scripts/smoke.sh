@@ -32,6 +32,9 @@ echo "Checking Nginx health at ${NGINX_URL}/nginx-health"
 curl -fsS "${NGINX_URL}/nginx-health" | grep -q '"status":"ok"'
 
 echo "Checking Backend via Nginx reverse proxy at ${NGINX_URL}/api/health"
+HEALTH_HEADERS="$(curl -fsSI "${NGINX_URL}/api/health" | tr -d '\r')"
+echo "$HEALTH_HEADERS" | grep -qi "x-request-id:"
+echo "$HEALTH_HEADERS" | grep -qi "x-process-time-ms:"
 curl -fsS "${NGINX_URL}/api/health" | grep -q '"status":"ok"'
 
 echo "Checking Backend config info via Nginx at ${NGINX_URL}/api/v1/info"
@@ -48,6 +51,10 @@ echo "$STATUS_PAYLOAD" | grep -Eq '"cache":\{[^}]*"status":"ok"'
 echo "$STATUS_PAYLOAD" | grep -q '"namespaces":\["session","cache","queue"\]'
 echo "$STATUS_PAYLOAD" | grep -Eq '"storage":\{[^}]*"status":"ok"'
 echo "$STATUS_PAYLOAD" | grep -q '"encryption":"AES256"'
+echo "$STATUS_PAYLOAD" | grep -q '"logging":"json"'
+echo "$STATUS_PAYLOAD" | grep -q '"tenancy":"rls+prefix"'
+echo "$STATUS_PAYLOAD" | grep -q '"rbac_roles":8'
+echo "$STATUS_PAYLOAD" | grep -q '"audit":"append-only"'
 
 echo "Checking Frontend via Nginx reverse proxy at ${NGINX_URL}/"
 curl -fsS "${NGINX_URL}/" | grep -q "MediCore AI"

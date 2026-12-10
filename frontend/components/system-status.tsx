@@ -1,7 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Cpu, Database, GitBranch, HardDrive, RefreshCw, Server } from "lucide-react";
+import {
+  Activity,
+  Cpu,
+  Database,
+  GitBranch,
+  HardDrive,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+} from "lucide-react";
 
 interface DatabaseStatus {
   status: "ok" | "error";
@@ -30,6 +39,19 @@ interface MigrationStatus {
   error?: string;
 }
 
+interface FoundationStatus {
+  logging: string;
+  tenancy: string;
+  rbac_roles: number;
+  audit: string;
+  audit_events: number;
+  metrics: {
+    total_requests: number;
+    error_count: number;
+    avg_latency_ms: number;
+  };
+}
+
 interface SystemStatusPayload {
   status: "ok" | "degraded";
   service: string;
@@ -39,6 +61,7 @@ interface SystemStatusPayload {
   migrations?: MigrationStatus;
   cache: CacheStatus;
   storage?: StorageStatus;
+  foundation?: FoundationStatus;
 }
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api";
@@ -240,6 +263,27 @@ export function SystemStatus() {
                 : data.migrations?.error || "No revision applied"}
             </p>
           </div>
+
+          {data.foundation && (
+            <div className="rounded-md border p-4 sm:col-span-2 lg:col-span-3" data-testid="status-foundation">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-2 text-sm font-medium">
+                  <ShieldCheck className="h-4 w-4 text-muted-foreground" />
+                  Security, Tenancy &amp; Observability
+                </span>
+                <StatusBadge
+                  ok={data.foundation.rbac_roles === 8}
+                  label={`${data.foundation.rbac_roles} RBAC Roles`}
+                />
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Logging: {data.foundation.logging} · Tenancy: {data.foundation.tenancy} · Audit:{" "}
+                {data.foundation.audit} ({data.foundation.audit_events} events) · Requests:{" "}
+                {data.foundation.metrics.total_requests} (avg{" "}
+                {data.foundation.metrics.avg_latency_ms}ms)
+              </p>
+            </div>
+          )}
         </div>
       )}
     </section>

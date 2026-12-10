@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     debug: bool = False
     port: int = Field(default=8000, ge=1, le=65535)
     api_v1_prefix: str = "/api/v1"
+    log_level: str = "INFO"
+    log_json: bool = True
 
     # Infrastructure connections
     database_url: SecretStr = Field(
@@ -59,6 +61,9 @@ class Settings(BaseSettings):
 
     # Security & API credentials
     secret_key: SecretStr = Field(default=SecretStr(DEFAULT_DEV_SECRET_KEY))
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = Field(default=30, ge=1)
+    jwt_refresh_token_expire_days: int = Field(default=7, ge=1)
     llm_provider: Literal["openai", "anthropic", "google"] = "openai"
     llm_model: str = "gpt-4o-mini"
     embedding_model: str = "text-embedding-3-small"

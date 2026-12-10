@@ -4,12 +4,20 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
+from app.core.audit import get_audit_service
 from app.core.config import Settings, get_settings
+from app.core.logging import RequestLoggingMiddleware, configure_logging, get_metrics_snapshot
+from app.core.security import Role
 from app.db.redis import check_redis_health, dispose_redis
 from app.db.session import check_database_health, check_migration_status, dispose_engine
 from app.db.storage import check_storage_health
 
 _settings = get_settings()
+configure_logging(
+    level=_settings.log_level,
+    environment=_settings.environment,
+    json_logs=_settings.log_json,
+)
 
 
 @asynccontextmanager
@@ -26,10 +34,11 @@ app = FastAPI(
     description="Multi-tenant healthcare AI platform API",
     lifespan=lifespan,
 )
+app.add_middleware(RequestLoggingMiddleware)
 
 
-@app.get("/health")
-@app.get("/api/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
+@app.api_route("/api/health", methods=["GET", "HEAD"])
 async def health_check(settings: Settings = Depends(get_settings)) -> JSONResponse:  # noqa: B008
     """Return service health status."""
     return JSONResponse(
@@ -78,5 +87,13 @@ async def system_status(settings: Settings = Depends(get_settings)) -> JSONRespo
             "migrations": migration_status,
             "cache": cache_status,
             "storage": storage_status,
+            "foundation": {
+                "logging": "json" if settings.log_json else "text",
+                "tenancy": "rls+prefix",
+                "rbac_roles": len(Role),
+                "audit": "append-only",
+                "audit_events": get_audit_service().count_events(),
+                "metrics": get_metrics_snapshot(),
+            },
         },
     )
