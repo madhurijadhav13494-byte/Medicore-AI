@@ -31,12 +31,21 @@ from app.modules.staff.service import InMemoryStaffStore, get_in_memory_staff_st
 
 _ACTIVE_APPOINTMENT_STATUSES = {
     AppointmentStatus.SCHEDULED.value,
+    AppointmentStatus.CONFIRMED.value,
     AppointmentStatus.CHECKED_IN.value,
     AppointmentStatus.IN_PROGRESS.value,
 }
 
 _ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     AppointmentStatus.SCHEDULED.value: {
+        AppointmentStatus.CONFIRMED.value,
+        AppointmentStatus.CHECKED_IN.value,
+        AppointmentStatus.IN_PROGRESS.value,
+        AppointmentStatus.COMPLETED.value,
+        AppointmentStatus.CANCELLED.value,
+        AppointmentStatus.NO_SHOW.value,
+    },
+    AppointmentStatus.CONFIRMED.value: {
         AppointmentStatus.CHECKED_IN.value,
         AppointmentStatus.IN_PROGRESS.value,
         AppointmentStatus.COMPLETED.value,
@@ -478,62 +487,85 @@ class AppointmentService:
             or payload.appointment_type == AppointmentType.EMERGENCY
         )
 
-        # Check doctor unavailability overrides
-        schedules = await self._store.list_doctor_schedules(hospital_id, doctor.id)
-        target_date = start_dt.date()
-        day_of_week = target_date.weekday()
-        unavailable_blocks = [
-            s
-            for s in schedules
-            if not s.is_available
-            and (
-                s.schedule_date == target_date
-                or (s.is_recurring and s.day_of_week == day_of_week)
-            )
-            and _overlaps(start_dt.time(), end_dt.time(), s.start_time, s.end_time)
-        ]
-        if (not doctor.is_available or unavailable_blocks) and not is_emergency:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Doctor is unavailable for the requested time range",
-            )
+        recurrence_count = payload.recurrence_count if payload.is_recurring else 1
+        recurrence_days = 7
+        if payload.recurrence_rule == "biweekly":
+            recurrence_days = 14
+        elif payload.recurrence_rule == "monthly":
+            recurrence_days = 30
+        recurrence_group_id = uuid.uuid4() if payload.is_recurring else None
 
-        # Check for conflicting or duplicate appointments
+        occurrences = [
+            (
+                start_dt + timedelta(days=idx * recurrence_days),
+                end_dt + timedelta(days=idx * recurrence_days),
+            )
+            for idx in range(recurrence_count)
+        ]
+
+        # Check doctor unavailability overrides and conflicts across all occurrences
+        schedules = await self._store.list_doctor_schedules(hospital_id, doctor.id)
         existing = await self._store.list_doctor_appointments(hospital_id, doctor.id)
-        for appt in existing:
-            if appt.status not in _ACTIVE_APPOINTMENT_STATUSES:
-                continue
-            if (
-                appt.patient_id == payload.patient_id
-                and _ensure_utc(appt.scheduled_start) == start_dt
-            ):
+        for occ_start, occ_end in occurrences:
+            target_date = occ_start.date()
+            day_of_week = target_date.weekday()
+            unavailable_blocks = [
+                s
+                for s in schedules
+                if not s.is_available
+                and (
+                    s.schedule_date == target_date
+                    or (s.is_recurring and s.day_of_week == day_of_week)
+                )
+                and _overlaps(occ_start.time(), occ_end.time(), s.start_time, s.end_time)
+            ]
+            if (not doctor.is_available or unavailable_blocks) and not is_emergency:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail="Duplicate appointment for patient at the same time",
+                    detail="Doctor is unavailable for the requested time range",
                 )
-            if _dt_overlaps(start_dt, end_dt, appt.scheduled_start, appt.scheduled_end):
-                if not is_emergency:
+
+            for appt in existing:
+                if appt.status not in _ACTIVE_APPOINTMENT_STATUSES:
+                    continue
+                if (
+                    appt.patient_id == payload.patient_id
+                    and _ensure_utc(appt.scheduled_start) == occ_start
+                ):
                     raise HTTPException(
                         status_code=status.HTTP_409_CONFLICT,
-                        detail="Appointment slot conflicts with an existing booking",
+                        detail="Duplicate appointment for patient at the same time",
                     )
+                if _dt_overlaps(occ_start, occ_end, appt.scheduled_start, appt.scheduled_end):
+                    if not is_emergency:
+                        raise HTTPException(
+                            status_code=status.HTTP_409_CONFLICT,
+                            detail="Appointment slot conflicts with an existing booking",
+                        )
 
-        appointment = Appointment(
-            id=uuid.uuid4(),
-            hospital_id=hospital_id,
-            doctor_id=doctor.id,
-            patient_id=payload.patient_id,
-            patient_name=payload.patient_name.strip() if payload.patient_name else None,
-            scheduled_start=start_dt,
-            scheduled_end=end_dt,
-            status=AppointmentStatus.SCHEDULED.value,
-            appointment_type=payload.appointment_type.value,
-            is_emergency_override=is_emergency,
-            reason=payload.reason.strip() if payload.reason else None,
-            notes=payload.notes.strip() if payload.notes else None,
-            reminder_sent=payload.trigger_reminder,
-        )
-        created = await self._store.create_appointment(appointment)
+        created_items: list[Appointment] = []
+        for occ_start, occ_end in occurrences:
+            appointment = Appointment(
+                id=uuid.uuid4(),
+                hospital_id=hospital_id,
+                doctor_id=doctor.id,
+                patient_id=payload.patient_id,
+                patient_name=payload.patient_name.strip() if payload.patient_name else None,
+                scheduled_start=occ_start,
+                scheduled_end=occ_end,
+                status=AppointmentStatus.SCHEDULED.value,
+                appointment_type=payload.appointment_type.value,
+                is_emergency_override=is_emergency,
+                reason=payload.reason.strip() if payload.reason else None,
+                notes=payload.notes.strip() if payload.notes else None,
+                is_recurring=payload.is_recurring,
+                recurrence_rule=payload.recurrence_rule if payload.is_recurring else None,
+                recurrence_group_id=recurrence_group_id,
+                reminder_sent=payload.trigger_reminder,
+            )
+            created_items.append(await self._store.create_appointment(appointment))
+
+        created = created_items[0]
         get_audit_service().record(
             hospital_id=str(hospital_id),
             user_id=actor.user_id,
@@ -563,6 +595,11 @@ class AppointmentService:
             is_emergency_override=created.is_emergency_override,
             reason=created.reason,
             notes=created.notes,
+            is_recurring=created.is_recurring,
+            recurrence_rule=created.recurrence_rule,
+            recurrence_group_id=created.recurrence_group_id,
+            confirmed_at=created.confirmed_at,
+            cancelled_at=created.cancelled_at,
             reminder_sent=created.reminder_sent,
             created_at=created.created_at,
             updated_at=created.updated_at,
@@ -599,6 +636,11 @@ class AppointmentService:
                     is_emergency_override=appt.is_emergency_override,
                     reason=appt.reason,
                     notes=appt.notes,
+                    is_recurring=appt.is_recurring,
+                    recurrence_rule=appt.recurrence_rule,
+                    recurrence_group_id=appt.recurrence_group_id,
+                    confirmed_at=appt.confirmed_at,
+                    cancelled_at=appt.cancelled_at,
                     reminder_sent=appt.reminder_sent,
                     created_at=appt.created_at,
                     updated_at=appt.updated_at,
@@ -636,6 +678,10 @@ class AppointmentService:
                 )
 
         appointment.status = target_status
+        if target_status == AppointmentStatus.CONFIRMED.value and appointment.confirmed_at is None:
+            appointment.confirmed_at = datetime.now(UTC)
+        if target_status == AppointmentStatus.CANCELLED.value and appointment.cancelled_at is None:
+            appointment.cancelled_at = datetime.now(UTC)
         if payload.notes is not None:
             appointment.notes = payload.notes.strip()
         updated = await self._store.update_appointment(appointment)
@@ -665,6 +711,11 @@ class AppointmentService:
             is_emergency_override=updated.is_emergency_override,
             reason=updated.reason,
             notes=updated.notes,
+            is_recurring=updated.is_recurring,
+            recurrence_rule=updated.recurrence_rule,
+            recurrence_group_id=updated.recurrence_group_id,
+            confirmed_at=updated.confirmed_at,
+            cancelled_at=updated.cancelled_at,
             reminder_sent=updated.reminder_sent,
             created_at=updated.created_at,
             updated_at=updated.updated_at,

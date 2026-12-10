@@ -10,6 +10,8 @@ from app.core.config import get_settings
 from app.db.base import Base
 from app.modules.appointments import models as appointments_models  # noqa: F401
 from app.modules.auth import models as auth_models  # noqa: F401
+from app.modules.emr import models as emr_models  # noqa: F401
+from app.modules.patients import models as patients_models  # noqa: F401
 from app.modules.staff import models as staff_models  # noqa: F401
 
 config = context.config

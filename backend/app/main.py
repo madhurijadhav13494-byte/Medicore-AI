@@ -31,7 +31,9 @@ from app.modules.appointments.router import router as appointments_router
 from app.modules.auth import models as auth_models  # noqa: F401
 from app.modules.auth.router import router as auth_router
 from app.modules.auth.service import SqlAlchemyAuthStore, ensure_dev_seed_data
+from app.modules.emr import models as emr_models  # noqa: F401
 from app.modules.emr.router import router as emr_router
+from app.modules.patients import models as patients_models  # noqa: F401
 from app.modules.patients.router import router as patients_router
 from app.modules.staff import models as staff_models  # noqa: F401
 from app.modules.staff.router import router as staff_router

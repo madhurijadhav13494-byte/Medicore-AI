@@ -11,8 +11,10 @@ from app.main import create_app
 from app.modules.auth.models import Hospital, HospitalStatus, User, UserStatus
 from app.modules.auth.router import get_auth_service
 from app.modules.auth.service import AuthService, InMemoryAuthStore
-from app.modules.emr.router import get_emr_store
-from app.modules.patients.router import get_patient_store
+from app.modules.emr.router import get_emr_service, get_emr_store
+from app.modules.emr.service import EmrService
+from app.modules.patients.router import get_patient_service, get_patient_store
+from app.modules.patients.service import PatientService
 
 
 @pytest.fixture()
@@ -25,6 +27,8 @@ def test_context():
 
     app = create_app()
     app.dependency_overrides[get_auth_service] = lambda: service
+    app.dependency_overrides[get_patient_service] = lambda: PatientService(get_patient_store())
+    app.dependency_overrides[get_emr_service] = lambda: EmrService(store=get_emr_store())
 
     super_admin_id = uuid.uuid4()
     store.users[super_admin_id] = User(

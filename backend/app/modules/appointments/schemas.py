@@ -81,6 +81,9 @@ class AppointmentCreateRequest(BaseModel):
     is_emergency_override: bool = False
     reason: str | None = Field(default=None, max_length=500)
     notes: str | None = None
+    is_recurring: bool = False
+    recurrence_rule: str | None = Field(default=None, max_length=64)
+    recurrence_count: int = Field(default=1, ge=1, le=12)
     trigger_reminder: bool = True
 
     @model_validator(mode="after")
@@ -117,6 +120,11 @@ class AppointmentResponse(BaseModel):
     is_emergency_override: bool
     reason: str | None
     notes: str | None
+    is_recurring: bool = False
+    recurrence_rule: str | None = None
+    recurrence_group_id: uuid.UUID | None = None
+    confirmed_at: datetime | None = None
+    cancelled_at: datetime | None = None
     reminder_sent: bool
     created_at: datetime
     updated_at: datetime

@@ -25,6 +25,7 @@ class AppointmentStatus(StrEnum):
     """Lifecycle states for a scheduled appointment."""
 
     SCHEDULED = "scheduled"
+    CONFIRMED = "confirmed"
     CHECKED_IN = "checked_in"
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
@@ -99,6 +100,16 @@ class Appointment(Base):
     )
     reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_recurring: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    recurrence_rule: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    recurrence_group_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reminder_sent: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

@@ -1,139 +1,86 @@
 """Tenant-isolated patient endpoints enforcing RBAC and Super Admin PHI isolation."""
 
 import uuid
-from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
-
-from app.core.audit import AuditAction, get_audit_service
-from app.core.security import (
-    AuthenticatedUser,
-    AuthorizationError,
-    Permission,
-    Role,
-    require_permissions,
+from fastapi import (
+    APIRouter,
+    Depends,
+    Query,
+    status,
 )
-from app.core.tenancy import assert_resource_tenant
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.security import AuthenticatedUser, Permission, require_permissions
+from app.db.session import get_db
+from app.modules.patients.schemas import (
+    MedicalDocumentCreateRequest,
+    MedicalDocumentResponse,
+    PatientCreateRequest,
+    PatientResponse,
+    PatientSearchFilters,
+    PatientTimelineResponse,
+    PatientUpdateRequest,
+)
+from app.modules.patients.service import (
+    InMemoryPatientStore,
+    PatientService,
+    SqlAlchemyPatientStore,
+)
 
 router = APIRouter(prefix="/patients", tags=["Patients"])
 
-
-class PatientCreateRequest(BaseModel):
-    """Request payload to register a patient record within the active hospital tenant."""
-
-    full_name: str = Field(min_length=2, max_length=255)
-    mrn: str = Field(min_length=2, max_length=64)
-    date_of_birth: str = Field(min_length=4, max_length=32)
+PatientStore = InMemoryPatientStore
+_patient_store = InMemoryPatientStore()
 
 
-class PatientResponse(BaseModel):
-    """Tenant-scoped patient record."""
-
-    id: uuid.UUID
-    hospital_id: str
-    full_name: str
-    mrn: str
-    date_of_birth: str
-    created_at: datetime
-
-
-class PatientStore:
-    """In-memory tenant-scoped patient store."""
-
-    def __init__(self) -> None:
-        self._patients: dict[uuid.UUID, PatientResponse] = {}
-
-    def clear(self) -> None:
-        self._patients.clear()
-
-    def create(self, *, hospital_id: str, payload: PatientCreateRequest) -> PatientResponse:
-        patient = PatientResponse(
-            id=uuid.uuid4(),
-            hospital_id=hospital_id,
-            full_name=payload.full_name.strip(),
-            mrn=payload.mrn.strip(),
-            date_of_birth=payload.date_of_birth.strip(),
-            created_at=datetime.now(UTC),
-        )
-        self._patients[patient.id] = patient
-        return patient
-
-    def list_for_hospital(self, hospital_id: str) -> list[PatientResponse]:
-        return [p for p in self._patients.values() if p.hospital_id == hospital_id]
-
-    def get_by_id(self, *, patient_id: uuid.UUID, hospital_id: str) -> PatientResponse:
-        patient = self._patients.get(patient_id)
-        if patient is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Patient not found",
-            )
-        assert_resource_tenant(patient.hospital_id, hospital_id, allow_super_admin=False)
-        return patient
-
-
-_patient_store = PatientStore()
-
-
-def get_patient_store() -> PatientStore:
-    """Return the shared patient store instance."""
+def get_patient_store() -> InMemoryPatientStore:
+    """Return the shared in-memory patient store instance for isolated tests."""
     return _patient_store
 
 
-def _deny_super_admin_phi(actor: AuthenticatedUser) -> None:
-    if actor.role == Role.SUPER_ADMIN:
-        raise AuthorizationError(
-            "Super Admin governance is isolated from individual hospital patient PHI"
-        )
+def get_patient_service(
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> PatientService:
+    """Provide a PatientService bound to the active database session."""
+    return PatientService(SqlAlchemyPatientStore(db))
 
 
 @router.get(
     "",
     response_model=list[PatientResponse],
-    summary="List patients scoped to the authenticated hospital tenant",
+    summary="Search and list patients scoped to the authenticated hospital tenant",
 )
 async def list_patients(
+    q: str | None = Query(default=None),  # noqa: B008
+    blood_group: str | None = Query(default=None),  # noqa: B008
+    condition: str | None = Query(default=None),  # noqa: B008
+    allergy: str | None = Query(default=None),  # noqa: B008
+    is_active: bool | None = Query(default=None),  # noqa: B008
     actor: AuthenticatedUser = Depends(require_permissions(Permission.PATIENTS_READ)),  # noqa: B008
-    store: PatientStore = Depends(get_patient_store),  # noqa: B008
+    service: PatientService = Depends(get_patient_service),  # noqa: B008
 ) -> list[PatientResponse]:
-    _deny_super_admin_phi(actor)
-    patients = store.list_for_hospital(actor.hospital_id)
-    get_audit_service().record(
-        hospital_id=actor.hospital_id,
-        user_id=actor.user_id,
-        user_role=actor.role.value,
-        action=AuditAction.DATA_READ,
-        resource_type="patient",
-        outcome="success",
-        details={"count": len(patients)},
+    filters = PatientSearchFilters(
+        q=q,
+        blood_group=blood_group,
+        condition=condition,
+        allergy=allergy,
+        is_active=is_active,
     )
-    return patients
+    return await service.list_patients(actor=actor, filters=filters)
 
 
 @router.post(
     "",
     response_model=PatientResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Create a patient record in the authenticated hospital tenant",
+    summary="Register a patient record in the authenticated hospital tenant",
 )
 async def create_patient(
     payload: PatientCreateRequest,
     actor: AuthenticatedUser = Depends(require_permissions(Permission.PATIENTS_WRITE)),  # noqa: B008
-    store: PatientStore = Depends(get_patient_store),  # noqa: B008
+    service: PatientService = Depends(get_patient_service),  # noqa: B008
 ) -> PatientResponse:
-    _deny_super_admin_phi(actor)
-    created = store.create(hospital_id=actor.hospital_id, payload=payload)
-    get_audit_service().record(
-        hospital_id=actor.hospital_id,
-        user_id=actor.user_id,
-        user_role=actor.role.value,
-        action=AuditAction.DATA_CREATE,
-        resource_type="patient",
-        resource_id=str(created.id),
-        outcome="success",
-    )
-    return created
+    return await service.register_patient(actor=actor, payload=payload)
 
 
 @router.get(
@@ -144,17 +91,70 @@ async def create_patient(
 async def get_patient(
     patient_id: uuid.UUID,
     actor: AuthenticatedUser = Depends(require_permissions(Permission.PATIENTS_READ)),  # noqa: B008
-    store: PatientStore = Depends(get_patient_store),  # noqa: B008
+    service: PatientService = Depends(get_patient_service),  # noqa: B008
 ) -> PatientResponse:
-    _deny_super_admin_phi(actor)
-    patient = store.get_by_id(patient_id=patient_id, hospital_id=actor.hospital_id)
-    get_audit_service().record(
-        hospital_id=actor.hospital_id,
-        user_id=actor.user_id,
-        user_role=actor.role.value,
-        action=AuditAction.DATA_READ,
-        resource_type="patient",
-        resource_id=str(patient_id),
-        outcome="success",
+    return await service.get_patient(actor=actor, patient_id=patient_id)
+
+
+@router.patch(
+    "/{patient_id}",
+    response_model=PatientResponse,
+    summary="Update a patient profile and medical intake history with audit logging",
+)
+async def update_patient(
+    patient_id: uuid.UUID,
+    payload: PatientUpdateRequest,
+    actor: AuthenticatedUser = Depends(require_permissions(Permission.PATIENTS_WRITE)),  # noqa: B008
+    service: PatientService = Depends(get_patient_service),  # noqa: B008
+) -> PatientResponse:
+    return await service.update_patient(actor=actor, patient_id=patient_id, payload=payload)
+
+
+@router.get(
+    "/{patient_id}/timeline",
+    response_model=PatientTimelineResponse,
+    summary="Get chronological patient health timeline",
+)
+async def get_patient_timeline(
+    patient_id: uuid.UUID,
+    actor: AuthenticatedUser = Depends(require_permissions(Permission.PATIENTS_READ)),  # noqa: B008
+    service: PatientService = Depends(get_patient_service),  # noqa: B008
+) -> PatientTimelineResponse:
+    return await service.get_timeline(actor=actor, patient_id=patient_id)
+
+
+@router.post(
+    "/{patient_id}/documents",
+    response_model=MedicalDocumentResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload a medical document or report for a patient",
+)
+async def upload_patient_document(
+    patient_id: uuid.UUID,
+    payload: MedicalDocumentCreateRequest,
+    actor: AuthenticatedUser = Depends(require_permissions(Permission.PATIENTS_WRITE)),  # noqa: B008
+    service: PatientService = Depends(get_patient_service),  # noqa: B008
+) -> MedicalDocumentResponse:
+    return await service.upload_document_base64(
+        actor=actor,
+        patient_id=patient_id,
+        title=payload.title,
+        document_type=payload.document_type,
+        file_name=payload.file_name,
+        content_type=payload.content_type,
+        content_base64=payload.content_base64,
+        notes=payload.notes,
     )
-    return patient
+
+
+@router.get(
+    "/{patient_id}/documents",
+    response_model=list[MedicalDocumentResponse],
+    summary="List uploaded medical documents for a patient",
+)
+async def list_patient_documents(
+    patient_id: uuid.UUID,
+    actor: AuthenticatedUser = Depends(require_permissions(Permission.PATIENTS_READ)),  # noqa: B008
+    service: PatientService = Depends(get_patient_service),  # noqa: B008
+) -> list[MedicalDocumentResponse]:
+    return await service.list_documents(actor=actor, patient_id=patient_id)
