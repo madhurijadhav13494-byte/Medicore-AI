@@ -55,6 +55,10 @@ echo "$STATUS_PAYLOAD" | grep -q '"logging":"json"'
 echo "$STATUS_PAYLOAD" | grep -q '"tenancy":"rls+prefix"'
 echo "$STATUS_PAYLOAD" | grep -q '"rbac_roles":8'
 echo "$STATUS_PAYLOAD" | grep -q '"audit":"append-only"'
+echo "$STATUS_PAYLOAD" | grep -q '"hospitals"'
+echo "$STATUS_PAYLOAD" | grep -q '"users"'
+echo "$STATUS_PAYLOAD" | grep -q '"user_sessions"'
+echo "$STATUS_PAYLOAD" | grep -q '"audit_logs"'
 
 echo "Checking Frontend via Nginx reverse proxy at ${NGINX_URL}/"
 curl -fsS "${NGINX_URL}/" | grep -q "MediCore AI"

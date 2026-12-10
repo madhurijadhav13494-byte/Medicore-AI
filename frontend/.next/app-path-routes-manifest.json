@@ -1,1 +1,1 @@
-{"/_not-found/page":"/_not-found","/health/route":"/health","/api/[...path]/route":"/api/[...path]","/page":"/"}
+{"/health/route":"/health","/_not-found/page":"/_not-found","/api/[...path]/route":"/api/[...path]","/page":"/"}

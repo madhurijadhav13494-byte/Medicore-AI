@@ -45,6 +45,7 @@ interface FoundationStatus {
   rbac_roles: number;
   audit: string;
   audit_events: number;
+  registered_models?: string[];
   metrics: {
     total_requests: number;
     error_count: number;
@@ -282,6 +283,12 @@ export function SystemStatus() {
                 {data.foundation.metrics.total_requests} (avg{" "}
                 {data.foundation.metrics.avg_latency_ms}ms)
               </p>
+              {data.foundation.registered_models &&
+                data.foundation.registered_models.length > 0 && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    ORM Models: {data.foundation.registered_models.join(", ")}
+                  </p>
+                )}
             </div>
           )}
         </div>

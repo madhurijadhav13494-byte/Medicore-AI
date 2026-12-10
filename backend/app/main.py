@@ -8,9 +8,11 @@ from app.core.audit import get_audit_service
 from app.core.config import Settings, get_settings
 from app.core.logging import RequestLoggingMiddleware, configure_logging, get_metrics_snapshot
 from app.core.security import Role
+from app.db.base import Base
 from app.db.redis import check_redis_health, dispose_redis
 from app.db.session import check_database_health, check_migration_status, dispose_engine
 from app.db.storage import check_storage_health
+from app.modules.auth import models as auth_models  # noqa: F401
 
 _settings = get_settings()
 configure_logging(
@@ -93,6 +95,7 @@ async def system_status(settings: Settings = Depends(get_settings)) -> JSONRespo
                 "rbac_roles": len(Role),
                 "audit": "append-only",
                 "audit_events": get_audit_service().count_events(),
+                "registered_models": sorted(Base.metadata.tables.keys()),
                 "metrics": get_metrics_snapshot(),
             },
         },

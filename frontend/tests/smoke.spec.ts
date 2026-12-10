@@ -27,6 +27,12 @@ test("home page renders MediCore AI and live infrastructure status", async ({
   await expect(page.getByTestId("status-foundation")).toContainText(
     "8 RBAC Roles",
   );
+  await expect(page.getByTestId("status-foundation")).toContainText(
+    "hospitals",
+  );
+  await expect(page.getByTestId("status-foundation")).toContainText(
+    "audit_logs",
+  );
 });
 
 test("health endpoint returns ok", async ({ request }) => {
@@ -55,4 +61,12 @@ test("backend status endpoint reports healthy database and pgvector", async ({
   expect(body.foundation.tenancy).toBe("rls+prefix");
   expect(body.foundation.rbac_roles).toBe(8);
   expect(body.foundation.audit).toBe("append-only");
+  expect(body.foundation.registered_models).toEqual(
+    expect.arrayContaining([
+      "audit_logs",
+      "hospitals",
+      "user_sessions",
+      "users",
+    ]),
+  );
 });
