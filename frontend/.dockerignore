@@ -1,0 +1,8 @@
+node_modules
+.next
+.next-build-lock
+test-results
+playwright-report
+tsconfig.tsbuildinfo
+.git
+*.log
