@@ -15,11 +15,14 @@ ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
 ALEMBIC_ENV = BACKEND_DIR / "alembic" / "env.py"
 
 
-def test_alembic_script_directory_has_pgvector_head() -> None:
+def test_alembic_script_directory_has_initial_foundation_head() -> None:
     cfg = Config(str(ALEMBIC_INI))
     cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0001_enable_pgvector"]
+    assert script.get_heads() == ["0001_initial_foundation"]
+    head_rev = script.get_revision("0001_initial_foundation")
+    assert head_rev is not None
+    assert head_rev.down_revision == "0001_enable_pgvector"
 
 
 def test_alembic_offline_sql_enables_pgvector(capsys: pytest.CaptureFixture[str]) -> None:
@@ -34,6 +37,33 @@ def test_alembic_offline_sql_enables_pgvector(capsys: pytest.CaptureFixture[str]
     sql_text = capsys.readouterr().out
     assert "CREATE EXTENSION IF NOT EXISTS vector" in sql_text
     assert "0001_enable_pgvector" in sql_text
+    assert "0001_initial_foundation" in sql_text
+    assert "CREATE TABLE hospitals" in sql_text
+    assert "CREATE TABLE users" in sql_text
+    assert "CREATE TABLE user_sessions" in sql_text
+    assert "CREATE TABLE audit_logs" in sql_text
+    assert "prevent_audit_logs_mutation" in sql_text
+    assert "BEFORE UPDATE OR DELETE ON audit_logs" in sql_text
+    assert "BEFORE TRUNCATE ON audit_logs" in sql_text
+    assert "ENABLE ROW LEVEL SECURITY" in sql_text
+
+
+def test_alembic_offline_downgrade_removes_audit_triggers(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cfg = Config(str(ALEMBIC_INI))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.set_main_option(
+        "sqlalchemy.url",
+        "postgresql+asyncpg://medicore:medicore@localhost:5432/medicore",
+    )
+
+    command.downgrade(cfg, "0001_initial_foundation:0001_enable_pgvector", sql=True)
+    sql_text = capsys.readouterr().out
+    assert "DROP TRIGGER IF EXISTS trg_audit_logs_no_truncate ON audit_logs" in sql_text
+    assert "DROP TRIGGER IF EXISTS trg_audit_logs_no_update_delete ON audit_logs" in sql_text
+    assert "DROP FUNCTION IF EXISTS prevent_audit_logs_mutation()" in sql_text
+    assert "DROP TABLE audit_logs" in sql_text
 
 
 async def test_ensure_pgvector_extension_executes_for_postgresql(monkeypatch) -> None:
