@@ -30,6 +30,13 @@ export default function HomePage() {
           >
             Role Workspace
           </Link>
+          <Link
+            href="/admin/staff"
+            data-testid="nav-admin-staff"
+            className="rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted"
+          >
+            Admin Staff &amp; Audit
+          </Link>
         </nav>
       </div>
       <SystemStatus />

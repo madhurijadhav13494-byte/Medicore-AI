@@ -247,3 +247,64 @@ class AuditLogListResponse(BaseModel):
 
     items: list[AuditLogResponse]
     total: int
+
+
+class TenantCompliancePolicyResponse(BaseModel):
+    """Hospital-level consent, data retention, and encryption compliance policy."""
+
+    hospital_id: uuid.UUID
+    hospital_name: str
+    consent_policy_version: str
+    data_retention_days: int
+    encryption_in_transit: str = "TLS 1.2+"
+    encryption_at_rest: str = "AES256"
+
+
+class TenantCompliancePolicyUpdateRequest(BaseModel):
+    """Update consent policy version or data retention period for a hospital tenant."""
+
+    consent_policy_version: str | None = Field(default=None, min_length=1, max_length=64)
+    data_retention_days: int | None = Field(default=None, ge=30, le=36500)
+
+
+class DepartmentSummary(BaseModel):
+    """Department staffing and active shift summary."""
+
+    name: str
+    head_count: int
+    on_duty_count: int
+    utilization_pct: int
+
+
+class StaffShiftItem(BaseModel):
+    """Staff member shift and attendance record."""
+
+    user_id: uuid.UUID
+    full_name: str
+    email: str
+    role: str
+    department: str
+    shift_window: str
+    attendance_status: str
+
+
+class DoctorWorkloadItem(BaseModel):
+    """Clinician workload and encounter capacity summary."""
+
+    user_id: uuid.UUID
+    doctor_name: str
+    department: str
+    assigned_patients: int
+    completed_encounters: int
+    capacity_pct: int
+
+
+class HospitalAdminOverviewResponse(BaseModel):
+    """Hospital Admin dashboard payload for departments, shifts, workload, and compliance."""
+
+    hospital_id: uuid.UUID
+    hospital_name: str
+    compliance: TenantCompliancePolicyResponse
+    departments: list[DepartmentSummary]
+    staff_shifts: list[StaffShiftItem]
+    doctor_workload: list[DoctorWorkloadItem]

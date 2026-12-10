@@ -114,3 +114,26 @@ test("user can navigate from home page to auth portal and sign in", async ({
   await expect(page.getByTestId("authenticated-role-panel")).toBeVisible();
   await expect(page.getByTestId("current-user-role")).toHaveText("doctor");
 });
+
+test("hospital admin can navigate from home page to staff, compliance, and audit log view", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByTestId("nav-auth-portal").click();
+  await expect(page).toHaveURL(/\/login$/);
+
+  await page.getByPlaceholder("doctor@medicore.local").fill("admin@medicore.local");
+  await page.locator('input[type="password"]').fill("AdminPass!123");
+  await page.locator("form").getByRole("button", { name: "Sign In" }).click();
+  await expect(page.getByTestId("authenticated-role-panel")).toBeVisible();
+  await expect(page.getByTestId("current-user-role")).toHaveText("hospital_admin");
+
+  await page.goto("/");
+  await page.getByTestId("nav-admin-staff").click();
+  await expect(page).toHaveURL(/\/admin\/staff$/);
+  await expect(page.getByTestId("compliance-policy-section")).toBeVisible();
+  await expect(page.getByTestId("departments-section")).toBeVisible();
+  await expect(page.getByTestId("staff-shifts-section")).toBeVisible();
+  await expect(page.getByTestId("doctor-workload-section")).toBeVisible();
+  await expect(page.getByTestId("audit-logs-section")).toBeVisible();
+});

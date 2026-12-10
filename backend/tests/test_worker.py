@@ -239,3 +239,20 @@ def test_system_status_reports_worker_status(monkeypatch: pytest.MonkeyPatch) ->
     assert degraded_resp.status_code == 503
     assert degraded_resp.json()["status"] == "degraded"
     assert degraded_resp.json()["worker"]["status"] == "offline"
+
+
+@pytest.mark.asyncio
+async def test_automated_backup_job_records_manifest_and_cron_is_configured() -> None:
+    from app.workers.worker import WORKER_BACKUP_KEY, WorkerSettings, process_automated_backup
+
+    fake_redis = AsyncMock()
+    ctx = {"status_redis": fake_redis, "job_try": 1, "max_tries": 3}
+    result = await process_automated_backup(ctx, {"scope": "nightly_test"})
+
+    assert result["status"] == "completed"
+    assert result["task"] == "process_automated_backup"
+    assert result["scope"] == "nightly_test"
+    fake_redis.set.assert_awaited_once()
+    assert fake_redis.set.call_args.args[0] == WORKER_BACKUP_KEY
+    assert process_automated_backup in WorkerSettings.functions
+    assert len(WorkerSettings.cron_jobs) >= 2

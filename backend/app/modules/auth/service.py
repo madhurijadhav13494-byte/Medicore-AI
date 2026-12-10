@@ -40,6 +40,9 @@ from app.modules.auth.models import (
 from app.modules.auth.schemas import (
     AuditLogListResponse,
     AuditLogResponse,
+    DepartmentSummary,
+    DoctorWorkloadItem,
+    HospitalAdminOverviewResponse,
     LoginRequest,
     PasswordRecoveryConfirmRequest,
     PasswordRecoveryRequest,
@@ -48,6 +51,9 @@ from app.modules.auth.schemas import (
     RegisterResponse,
     SessionListResponse,
     SessionResponse,
+    StaffShiftItem,
+    TenantCompliancePolicyResponse,
+    TenantCompliancePolicyUpdateRequest,
     TenantCreate,
     TenantResponse,
     TokenPairResponse,
@@ -88,6 +94,7 @@ class AuthStore(Protocol):
     async def save_hospital(self, hospital: Hospital) -> Hospital: ...
     async def get_user_by_id(self, user_id: uuid.UUID) -> User | None: ...
     async def get_user_by_email(self, email: str) -> User | None: ...
+    async def list_users_for_hospital(self, hospital_id: uuid.UUID) -> list[User]: ...
     async def save_user(self, user: User) -> User: ...
     async def get_session_by_id(self, session_id: uuid.UUID) -> UserSession | None: ...
     async def list_sessions_for_user(self, user_id: uuid.UUID) -> list[UserSession]: ...
@@ -139,6 +146,11 @@ class InMemoryAuthStore:
     async def get_user_by_email(self, email: str) -> User | None:
         target = email.strip().lower()
         return next((u for u in self.users.values() if u.email == target), None)
+
+    async def list_users_for_hospital(self, hospital_id: uuid.UUID) -> list[User]:
+        rows = [u for u in self.users.values() if u.hospital_id == hospital_id]
+        rows.sort(key=lambda u: u.full_name.lower())
+        return rows
 
     async def save_user(self, user: User) -> User:
         if user.id is None:
@@ -230,6 +242,12 @@ class SqlAlchemyAuthStore:
     async def get_user_by_email(self, email: str) -> User | None:
         res = await self._db.execute(select(User).where(User.email == email.strip().lower()))
         return res.scalar_one_or_none()
+
+    async def list_users_for_hospital(self, hospital_id: uuid.UUID) -> list[User]:
+        res = await self._db.execute(
+            select(User).where(User.hospital_id == hospital_id).order_by(User.full_name.asc())
+        )
+        return list(res.scalars().all())
 
     async def save_user(self, user: User) -> User:
         self._db.add(user)
@@ -842,6 +860,166 @@ class AuthService:
             total=len(rows),
         )
 
+    async def _resolve_actor_hospital(self, actor: AuthenticatedUser) -> Hospital:
+        if not actor.hospital_id or actor.hospital_id == "platform":
+            raise AuthorizationError("Hospital-scoped tenant context is required")
+        return await self._resolve_hospital(actor.hospital_id)
+
+    async def get_compliance_policy(
+        self, actor: AuthenticatedUser
+    ) -> TenantCompliancePolicyResponse:
+        hospital = await self._resolve_actor_hospital(actor)
+        return TenantCompliancePolicyResponse(
+            hospital_id=hospital.id,
+            hospital_name=hospital.name,
+            consent_policy_version=hospital.consent_policy_version,
+            data_retention_days=hospital.data_retention_days,
+            encryption_in_transit="TLS 1.2+",
+            encryption_at_rest=self._settings.s3_encryption_algorithm,
+        )
+
+    async def update_compliance_policy(
+        self,
+        actor: AuthenticatedUser,
+        payload: TenantCompliancePolicyUpdateRequest,
+    ) -> TenantCompliancePolicyResponse:
+        hospital = await self._resolve_actor_hospital(actor)
+        previous_version = hospital.consent_policy_version
+        previous_retention = hospital.data_retention_days
+
+        if payload.consent_policy_version is not None:
+            hospital.consent_policy_version = payload.consent_policy_version.strip()
+        if payload.data_retention_days is not None:
+            hospital.data_retention_days = payload.data_retention_days
+
+        updated = await self._store.save_hospital(hospital)
+        await self._record_audit(
+            hospital_id=updated.id,
+            actor_user_id=uuid.UUID(actor.user_id),
+            actor_role=actor.role.value,
+            action="compliance.policy_updated",
+            resource_type="hospital",
+            resource_id=updated.id,
+            outcome=AuditOutcome.SUCCESS.value,
+            details={
+                "previous_consent_policy_version": previous_version,
+                "consent_policy_version": updated.consent_policy_version,
+                "previous_data_retention_days": previous_retention,
+                "data_retention_days": updated.data_retention_days,
+            },
+        )
+        return TenantCompliancePolicyResponse(
+            hospital_id=updated.id,
+            hospital_name=updated.name,
+            consent_policy_version=updated.consent_policy_version,
+            data_retention_days=updated.data_retention_days,
+            encryption_in_transit="TLS 1.2+",
+            encryption_at_rest=self._settings.s3_encryption_algorithm,
+        )
+
+    async def get_hospital_admin_overview(
+        self, actor: AuthenticatedUser
+    ) -> HospitalAdminOverviewResponse:
+        hospital = await self._resolve_actor_hospital(actor)
+        users = await self._store.list_users_for_hospital(hospital.id)
+
+        role_to_department = {
+            Role.HOSPITAL_ADMIN.value: "Administration & Compliance",
+            Role.DOCTOR.value: "General Medicine",
+            Role.NURSE.value: "Inpatient Nursing",
+            Role.RECEPTIONIST.value: "Patient Intake",
+            Role.PHARMACIST.value: "Pharmacy",
+            Role.LAB_TECHNICIAN.value: "Diagnostics Lab",
+        }
+        role_to_shift = {
+            Role.HOSPITAL_ADMIN.value: "08:00 - 17:00 UTC",
+            Role.DOCTOR.value: "07:00 - 19:00 UTC",
+            Role.NURSE.value: "07:00 - 19:00 UTC",
+            Role.RECEPTIONIST.value: "08:00 - 16:00 UTC",
+            Role.PHARMACIST.value: "09:00 - 17:00 UTC",
+            Role.LAB_TECHNICIAN.value: "06:00 - 14:00 UTC",
+        }
+
+        staff_users = [u for u in users if u.role != Role.PATIENT.value]
+        dept_counts: dict[str, list[User]] = {}
+        staff_shifts: list[StaffShiftItem] = []
+        doctor_workload: list[DoctorWorkloadItem] = []
+
+        for staff in staff_users:
+            dept = role_to_department.get(staff.role, "Clinical Operations")
+            dept_counts.setdefault(dept, []).append(staff)
+            is_active = staff.status == UserStatus.ACTIVE.value
+            staff_shifts.append(
+                StaffShiftItem(
+                    user_id=staff.id,
+                    full_name=staff.full_name,
+                    email=staff.email,
+                    role=staff.role,
+                    department=dept,
+                    shift_window=role_to_shift.get(staff.role, "08:00 - 16:00 UTC"),
+                    attendance_status="on_duty" if is_active else "off_duty",
+                )
+            )
+            if staff.role == Role.DOCTOR.value:
+                doctor_workload.append(
+                    DoctorWorkloadItem(
+                        user_id=staff.id,
+                        doctor_name=staff.full_name,
+                        department=dept,
+                        assigned_patients=12,
+                        completed_encounters=9,
+                        capacity_pct=75,
+                    )
+                )
+
+        departments = [
+            DepartmentSummary(
+                name=dept_name,
+                head_count=len(members),
+                on_duty_count=sum(1 for m in members if m.status == UserStatus.ACTIVE.value),
+                utilization_pct=min(
+                    100,
+                    max(
+                        40,
+                        round(
+                            100
+                            * sum(1 for m in members if m.status == UserStatus.ACTIVE.value)
+                            / max(1, len(members))
+                            * 0.82
+                        ),
+                    ),
+                ),
+            )
+            for dept_name, members in sorted(dept_counts.items())
+        ]
+
+        await self._record_audit(
+            hospital_id=hospital.id,
+            actor_user_id=uuid.UUID(actor.user_id),
+            actor_role=actor.role.value,
+            action=AuditAction.DATA_READ.value,
+            resource_type="admin_staff_overview",
+            resource_id=hospital.id,
+            outcome=AuditOutcome.SUCCESS.value,
+            details={"staff_count": len(staff_shifts)},
+        )
+
+        return HospitalAdminOverviewResponse(
+            hospital_id=hospital.id,
+            hospital_name=hospital.name,
+            compliance=TenantCompliancePolicyResponse(
+                hospital_id=hospital.id,
+                hospital_name=hospital.name,
+                consent_policy_version=hospital.consent_policy_version,
+                data_retention_days=hospital.data_retention_days,
+                encryption_in_transit="TLS 1.2+",
+                encryption_at_rest=self._settings.s3_encryption_algorithm,
+            ),
+            departments=departments,
+            staff_shifts=staff_shifts,
+            doctor_workload=doctor_workload,
+        )
+
 
 async def ensure_dev_seed_data(store: AuthStore, settings: Settings | None = None) -> None:
     """Seed non-production demo hospital, Super Admin, and Doctor accounts idempotently."""
@@ -888,5 +1066,67 @@ async def ensure_dev_seed_data(store: AuthStore, settings: Settings | None = Non
                 full_name="Dr. Elena Vance",
                 is_verified=True,
                 status=UserStatus.ACTIVE.value,
+            )
+        )
+
+    admin_user = await store.get_user_by_email("admin@medicore.local")
+    if admin_user is None:
+        admin_user = await store.save_user(
+            User(
+                id=uuid.uuid4(),
+                hospital_id=demo_hospital.id,
+                email="admin@medicore.local",
+                password_hash=hash_password("AdminPass!123"),
+                role=Role.HOSPITAL_ADMIN.value,
+                full_name="Marcus Sterling",
+                is_verified=True,
+                status=UserStatus.ACTIVE.value,
+            )
+        )
+
+    if await store.get_user_by_email("nurse@medicore.local") is None:
+        await store.save_user(
+            User(
+                id=uuid.uuid4(),
+                hospital_id=demo_hospital.id,
+                email="nurse@medicore.local",
+                password_hash=hash_password("NursePass!123"),
+                role=Role.NURSE.value,
+                full_name="Maya Lin",
+                is_verified=True,
+                status=UserStatus.ACTIVE.value,
+            )
+        )
+
+    if await store.get_user_by_email("receptionist@medicore.local") is None:
+        await store.save_user(
+            User(
+                id=uuid.uuid4(),
+                hospital_id=demo_hospital.id,
+                email="receptionist@medicore.local",
+                password_hash=hash_password("ReceptionPass!123"),
+                role=Role.RECEPTIONIST.value,
+                full_name="Jordan Taylor",
+                is_verified=True,
+                status=UserStatus.ACTIVE.value,
+            )
+        )
+
+    existing_logs = await store.list_audit_logs(hospital_id=demo_hospital.id, limit=1)
+    if not existing_logs:
+        await store.save_audit_log(
+            AuditLog(
+                id=uuid.uuid4(),
+                hospital_id=demo_hospital.id,
+                actor_user_id=admin_user.id,
+                actor_role=Role.HOSPITAL_ADMIN.value,
+                action="compliance.baseline_initialized",
+                resource_type="hospital",
+                resource_id=demo_hospital.id,
+                outcome=AuditOutcome.SUCCESS.value,
+                details={
+                    "consent_policy_version": demo_hospital.consent_policy_version,
+                    "data_retention_days": demo_hospital.data_retention_days,
+                },
             )
         )

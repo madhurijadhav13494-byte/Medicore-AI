@@ -3,6 +3,7 @@
   "/health/route": "app/health/route.js",
   "/api/[...path]/route": "app/api/[...path]/route.js",
   "/(auth)/login/page": "app/(auth)/login/page.js",
+  "/dashboard/page": "app/dashboard/page.js",
   "/page": "app/page.js",
-  "/dashboard/page": "app/dashboard/page.js"
+  "/admin/staff/page": "app/admin/staff/page.js"
 }

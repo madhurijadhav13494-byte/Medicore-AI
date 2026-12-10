@@ -69,6 +69,7 @@ curl -fsS "${NGINX_URL}/api/docs" | grep -q "Swagger UI"
 echo "Checking Frontend via Nginx reverse proxy at ${NGINX_URL}/"
 curl -fsS "${NGINX_URL}/" | grep -q "MediCore AI"
 curl -fsS "${NGINX_URL}/login" | grep -q "Authentication"
+curl -fsS "${NGINX_URL}/admin/staff" | grep -q "Hospital Admin"
 
 echo "Checking Auth, Tenant Isolation, and RBAC via Nginx at ${NGINX_URL}/api/v1"
 SA_LOGIN="$(curl -fsS -X POST "${NGINX_URL}/api/v1/auth/login" \
@@ -85,6 +86,27 @@ DOC_LOGIN="$(curl -fsS -X POST "${NGINX_URL}/api/v1/auth/login" \
 DOC_TOKEN="$(printf '%s' "$DOC_LOGIN" | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")"
 curl -fsS "${NGINX_URL}/api/v1/users/me" -H "Authorization: Bearer ${DOC_TOKEN}" | grep -q '"role":"doctor"'
 curl -fsS "${NGINX_URL}/api/v1/patients" -H "Authorization: Bearer ${DOC_TOKEN}" | grep -q '\['
+
+echo "Checking EMR immutable version history via Nginx at ${NGINX_URL}/api/v1/emr"
+EMR_V1="$(curl -fsS -X POST "${NGINX_URL}/api/v1/emr/records" \
+  -H "Authorization: Bearer ${DOC_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"patient_id":"11111111-1111-1111-1111-111111111111","encounter_type":"consultation","chief_complaint":"Smoke check fever","clinical_notes":"Initial smoke note."}')"
+EMR_ID="$(printf '%s' "$EMR_V1" | python3 -c "import sys,json; print(json.load(sys.stdin)['record_id'])")"
+curl -fsS -X PUT "${NGINX_URL}/api/v1/emr/records/${EMR_ID}" \
+  -H "Authorization: Bearer ${DOC_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"chief_complaint":"Smoke check fever resolved","clinical_notes":"Follow-up smoke note."}' | grep -q '"version":2'
+curl -fsS "${NGINX_URL}/api/v1/emr/records/${EMR_ID}/versions" -H "Authorization: Bearer ${DOC_TOKEN}" | grep -q '"version":1'
+
+echo "Checking Hospital Admin staff overview, compliance & audit logs via Nginx"
+ADMIN_LOGIN="$(curl -fsS -X POST "${NGINX_URL}/api/v1/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@medicore.local","password":"AdminPass!123"}')"
+ADMIN_TOKEN="$(printf '%s' "$ADMIN_LOGIN" | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")"
+curl -fsS "${NGINX_URL}/api/v1/admin/staff/overview" -H "Authorization: Bearer ${ADMIN_TOKEN}" | grep -q '"departments"'
+curl -fsS "${NGINX_URL}/api/v1/tenants/compliance" -H "Authorization: Bearer ${ADMIN_TOKEN}" | grep -q '"data_retention_days"'
+curl -fsS "${NGINX_URL}/api/v1/audit-logs" -H "Authorization: Bearer ${ADMIN_TOKEN}" | grep -q '"items"'
 
 if [ -n "$BACKEND_URL" ]; then
     echo "Checking Backend direct health at ${BACKEND_URL}/health"

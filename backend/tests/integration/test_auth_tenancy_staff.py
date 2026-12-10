@@ -253,3 +253,121 @@ def test_cross_tenant_patient_and_emr_isolation_and_8_role_rbac(test_context) ->
     audit_events_a = get_audit_service().list_events(hospital_id=str(hosp_a))
     assert len(audit_events_a) >= 1
     assert admin_a_tokens["access_token"]
+
+
+def test_emr_immutable_version_updates_and_admin_compliance_overview(test_context) -> None:
+    client, store, _sa_id = test_context
+    hosp_id = uuid.uuid4()
+    store.hospitals[hosp_id] = Hospital(
+        id=hosp_id,
+        name="Compliance General",
+        slug="compliance-general",
+        status=HospitalStatus.ACTIVE.value,
+        consent_policy_version="1.0",
+        data_retention_days=2555,
+    )
+
+    admin_id = uuid.uuid4()
+    doc_id = uuid.uuid4()
+    store.users[admin_id] = User(
+        id=admin_id,
+        hospital_id=hosp_id,
+        email="admin@compliance.test",
+        password_hash=hash_password("AdminPass!123"),
+        role=Role.HOSPITAL_ADMIN.value,
+        full_name="Admin Compliance",
+        is_verified=True,
+        status=UserStatus.ACTIVE.value,
+    )
+    store.users[doc_id] = User(
+        id=doc_id,
+        hospital_id=hosp_id,
+        email="doc@compliance.test",
+        password_hash=hash_password("DoctorPass!123"),
+        role=Role.DOCTOR.value,
+        full_name="Dr. Compliance",
+        is_verified=True,
+        status=UserStatus.ACTIVE.value,
+    )
+
+    doc_tokens = create_token_pair(str(doc_id), str(hosp_id), Role.DOCTOR)
+    admin_tokens = create_token_pair(str(admin_id), str(hosp_id), Role.HOSPITAL_ADMIN)
+
+    # 1. Doctor creates EMR v1 and updates via PUT to create immutable v2
+    patient_id = str(uuid.uuid4())
+    v1_res = client.post(
+        "/api/v1/emr/records",
+        json={
+            "patient_id": patient_id,
+            "encounter_type": "consultation",
+            "chief_complaint": "Migraine",
+            "clinical_notes": "Initial assessment.",
+            "vitals": {"bp": "120/80"},
+            "diagnosis_codes": ["G43.9"],
+        },
+        headers=_auth_header(doc_tokens["access_token"]),
+    )
+    assert v1_res.status_code == 201
+    record_id = v1_res.json()["record_id"]
+
+    v2_res = client.put(
+        f"/api/v1/emr/records/{record_id}",
+        json={
+            "chief_complaint": "Migraine with aura",
+            "clinical_notes": "Updated treatment plan.",
+            "vitals": {"bp": "118/78"},
+            "diagnosis_codes": ["G43.1"],
+        },
+        headers=_auth_header(doc_tokens["access_token"]),
+    )
+    assert v2_res.status_code == 200
+    assert v2_res.json()["version"] == 2
+
+    versions = client.get(
+        f"/api/v1/emr/records/{record_id}/versions",
+        headers=_auth_header(doc_tokens["access_token"]),
+    )
+    assert versions.status_code == 200
+    history = versions.json()
+    assert len(history) == 2
+    assert history[0]["version"] == 1
+    assert history[0]["chief_complaint"] == "Migraine"
+    assert history[1]["version"] == 2
+    assert history[1]["chief_complaint"] == "Migraine with aura"
+
+    # 2. Hospital Admin updates compliance policy and views staff/workload/audit logs
+    policy_patch = client.patch(
+        "/api/v1/tenants/compliance",
+        json={"consent_policy_version": "2.1", "data_retention_days": 3650},
+        headers=_auth_header(admin_tokens["access_token"]),
+    )
+    assert policy_patch.status_code == 200
+    assert policy_patch.json()["consent_policy_version"] == "2.1"
+    assert policy_patch.json()["data_retention_days"] == 3650
+
+    overview = client.get(
+        "/api/v1/admin/staff/overview",
+        headers=_auth_header(admin_tokens["access_token"]),
+    )
+    assert overview.status_code == 200
+    ov_data = overview.json()
+    assert ov_data["compliance"]["consent_policy_version"] == "2.1"
+    assert len(ov_data["staff_shifts"]) == 2
+    assert len(ov_data["doctor_workload"]) == 1
+
+    # Doctor cannot update compliance policy or access admin staff overview
+    doc_denied = client.get(
+        "/api/v1/admin/staff/overview",
+        headers=_auth_header(doc_tokens["access_token"]),
+    )
+    assert doc_denied.status_code == 403
+
+    # Audit logs contain compliance update & overview read
+    logs = client.get(
+        "/api/v1/audit-logs",
+        headers=_auth_header(admin_tokens["access_token"]),
+    )
+    assert logs.status_code == 200
+    actions = {item["action"] for item in logs.json()["items"]}
+    assert "compliance.policy_updated" in actions
+    assert "data.read" in actions

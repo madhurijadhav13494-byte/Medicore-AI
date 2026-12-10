@@ -16,6 +16,7 @@ from app.core.security import (
 from app.db.session import get_db
 from app.modules.auth.schemas import (
     AuditLogListResponse,
+    HospitalAdminOverviewResponse,
     LoginRequest,
     PasswordRecoveryConfirmRequest,
     PasswordRecoveryRequest,
@@ -25,6 +26,8 @@ from app.modules.auth.schemas import (
     RegisterResponse,
     SessionListResponse,
     SessionResponse,
+    TenantCompliancePolicyResponse,
+    TenantCompliancePolicyUpdateRequest,
     TenantCreate,
     TenantResponse,
     TokenPairResponse,
@@ -213,3 +216,40 @@ async def get_audit_logs(
     service: AuthService = Depends(get_auth_service),  # noqa: B008
 ) -> AuditLogListResponse:
     return await service.list_audit_logs(actor, limit=limit)
+
+
+@router.get(
+    "/tenants/compliance",
+    response_model=TenantCompliancePolicyResponse,
+    summary="Get hospital consent, data retention, and encryption compliance policy",
+)
+async def get_compliance_policy(
+    actor: AuthenticatedUser = Depends(require_permissions(Permission.AUDIT_READ)),  # noqa: B008
+    service: AuthService = Depends(get_auth_service),  # noqa: B008
+) -> TenantCompliancePolicyResponse:
+    return await service.get_compliance_policy(actor)
+
+
+@router.patch(
+    "/tenants/compliance",
+    response_model=TenantCompliancePolicyResponse,
+    summary="Update hospital consent policy version or data retention days (Hospital Admin)",
+)
+async def update_compliance_policy(
+    payload: TenantCompliancePolicyUpdateRequest,
+    actor: AuthenticatedUser = Depends(require_permissions(Permission.USERS_MANAGE)),  # noqa: B008
+    service: AuthService = Depends(get_auth_service),  # noqa: B008
+) -> TenantCompliancePolicyResponse:
+    return await service.update_compliance_policy(actor, payload)
+
+
+@router.get(
+    "/admin/staff/overview",
+    response_model=HospitalAdminOverviewResponse,
+    summary="Get Hospital Admin staff, shift, workload, and compliance overview",
+)
+async def get_admin_staff_overview(
+    actor: AuthenticatedUser = Depends(require_permissions(Permission.USERS_MANAGE)),  # noqa: B008
+    service: AuthService = Depends(get_auth_service),  # noqa: B008
+) -> HospitalAdminOverviewResponse:
+    return await service.get_hospital_admin_overview(actor)
