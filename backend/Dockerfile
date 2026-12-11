@@ -14,8 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY pyproject.toml alembic.ini ./
 COPY app ./app
 COPY alembic ./alembic
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir ".[dev]"
+RUN --mount=type=cache,target=/root/.cache/pip pip install --upgrade pip && \
+    pip install ".[dev]"
 
 COPY tests ./tests
 

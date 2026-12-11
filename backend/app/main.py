@@ -198,6 +198,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "status": "ok",
                 "service": "medicore-backend",
                 "environment": active_settings.environment,
+                "version": "1.0",
             },
         )
 
