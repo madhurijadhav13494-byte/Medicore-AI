@@ -123,6 +123,16 @@ test("user can navigate from home page to auth portal and sign in", async ({
 
   await expect(page.getByTestId("authenticated-role-panel")).toBeVisible();
   await expect(page.getByTestId("current-user-role")).toHaveText("doctor");
+
+  const pageErrors: string[] = [];
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+
+  await page.goto("/");
+  await page.getByTestId("nav-role-workspace").click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByTestId("dashboard-tenants-section")).toBeVisible();
+  await expect(page.getByTestId("dashboard-sessions-section")).toBeVisible();
+  expect(pageErrors).toEqual([]);
 });
 
 test("hospital admin can navigate from home page to staff, compliance, and audit log view", async ({

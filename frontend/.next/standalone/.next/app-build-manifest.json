@@ -39,13 +39,13 @@
       "static/chunks/173-fdca8921156ac324.js",
       "static/chunks/app/(auth)/login/page-44542305a4ccd0ce.js"
     ],
-    "/dashboard/page": [
+    "/admin/staff/page": [
       "static/chunks/webpack-68f22649503f8e75.js",
       "static/chunks/4bd1b696-24d72557ea22c0c2.js",
       "static/chunks/517-b735048b9f21b87e.js",
       "static/chunks/main-app-d34ddfac4f7b393a.js",
       "static/chunks/173-fdca8921156ac324.js",
-      "static/chunks/app/dashboard/page-b24e73b652f62157.js"
+      "static/chunks/app/admin/staff/page-f7aa7894402491ef.js"
     ],
     "/clinical/appointments-emr/page": [
       "static/chunks/webpack-68f22649503f8e75.js",
@@ -55,13 +55,13 @@
       "static/chunks/173-fdca8921156ac324.js",
       "static/chunks/app/clinical/appointments-emr/page-7061c659bcf9ec96.js"
     ],
-    "/admin/staff/page": [
+    "/dashboard/page": [
       "static/chunks/webpack-68f22649503f8e75.js",
       "static/chunks/4bd1b696-24d72557ea22c0c2.js",
       "static/chunks/517-b735048b9f21b87e.js",
       "static/chunks/main-app-d34ddfac4f7b393a.js",
       "static/chunks/173-fdca8921156ac324.js",
-      "static/chunks/app/admin/staff/page-f7aa7894402491ef.js"
+      "static/chunks/app/dashboard/page-28d86b49129709d7.js"
     ],
     "/page": [
       "static/chunks/webpack-68f22649503f8e75.js",

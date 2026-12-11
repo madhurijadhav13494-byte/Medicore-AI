@@ -22,11 +22,28 @@ interface SessionItem {
   is_active: boolean;
 }
 
+interface SessionListResponse {
+  sessions: SessionItem[];
+  total: number;
+}
+
 interface TenantItem {
   id: string;
   name: string;
   slug: string;
   status: string;
+}
+
+function normalizeSessions(
+  payload: SessionListResponse | SessionItem[] | null | undefined,
+): SessionItem[] {
+  if (Array.isArray(payload)) {
+    return payload;
+  }
+  if (payload && Array.isArray(payload.sessions)) {
+    return payload.sessions;
+  }
+  return [];
 }
 
 export default function RoleWorkspacePage() {
@@ -39,17 +56,26 @@ export default function RoleWorkspacePage() {
   const [error, setError] = useState<string | null>(null);
 
   const loadWorkspace = useCallback(async () => {
+    if (!apiClient.getAccessToken()) {
+      setUser(null);
+      setSessions([]);
+      setTenants([]);
+      setError("Please sign in to access your role-gated workspace.");
+      return;
+    }
+
     try {
       const profile = await apiClient.get<UserProfile>("/v1/users/me");
       setUser(profile);
       setFullName(profile.full_name);
       setPhone(profile.phone ?? "");
-      const [sessionList, tenantList] = await Promise.all([
-        apiClient.get<SessionItem[]>("/v1/auth/sessions"),
+      const [sessionRes, tenantList] = await Promise.all([
+        apiClient.get<SessionListResponse | SessionItem[]>("/v1/auth/sessions"),
         apiClient.get<TenantItem[]>("/v1/tenants"),
       ]);
-      setSessions(sessionList);
-      setTenants(tenantList);
+      setSessions(normalizeSessions(sessionRes));
+      setTenants(Array.isArray(tenantList) ? tenantList : []);
+      setError(null);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -177,10 +203,10 @@ export default function RoleWorkspacePage() {
             </form>
           </section>
 
-          <section className="rounded-lg border p-6">
+          <section data-testid="dashboard-tenants-section" className="rounded-lg border p-6">
             <h2 className="text-lg font-semibold">Accessible Hospital Tenants</h2>
             <ul className="mt-3 space-y-2 text-sm">
-              {tenants.map((t) => (
+              {(Array.isArray(tenants) ? tenants : []).map((t) => (
                 <li key={t.id} className="flex items-center justify-between rounded border p-2">
                   <span>
                     <strong>{t.name}</strong> ({t.slug})
@@ -191,10 +217,10 @@ export default function RoleWorkspacePage() {
             </ul>
           </section>
 
-          <section className="rounded-lg border p-6">
+          <section data-testid="dashboard-sessions-section" className="rounded-lg border p-6">
             <h2 className="text-lg font-semibold">Active &amp; Recent Sessions</h2>
             <ul className="mt-3 space-y-2 text-sm">
-              {sessions.map((s) => (
+              {(Array.isArray(sessions) ? sessions : []).map((s) => (
                 <li key={s.id} className="flex items-center justify-between rounded border p-2">
                   <div>
                     <code className="text-xs">{s.id}</code>

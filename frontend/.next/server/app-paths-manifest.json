@@ -3,9 +3,9 @@
   "/health/route": "app/health/route.js",
   "/api/[...path]/route": "app/api/[...path]/route.js",
   "/(auth)/login/page": "app/(auth)/login/page.js",
-  "/dashboard/page": "app/dashboard/page.js",
-  "/clinical/appointments-emr/page": "app/clinical/appointments-emr/page.js",
   "/admin/staff/page": "app/admin/staff/page.js",
+  "/clinical/appointments-emr/page": "app/clinical/appointments-emr/page.js",
+  "/dashboard/page": "app/dashboard/page.js",
   "/page": "app/page.js",
   "/patients/page": "app/patients/page.js"
 }
