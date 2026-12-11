@@ -39,6 +39,18 @@ interface AppointmentItem {
   is_recurring: boolean;
   recurrence_rule: string | null;
   reason: string | null;
+  reminder_sent?: boolean;
+  reminder_queued?: boolean;
+  occurrences_created?: number;
+  overridden_appointment_ids?: string[];
+  emergency_override_policy?: string | null;
+}
+
+interface ReminderDispatchResult {
+  checked_count: number;
+  queued_count: number;
+  dispatched_appointment_ids: string[];
+  job_ids: string[];
 }
 
 interface EmrVersionItem {
@@ -178,7 +190,22 @@ export default function AppointmentsEmrPage() {
           reason,
         },
       });
-      setMessage(`Appointment booked (${booked.status}) for ${booked.scheduled_start}`);
+      const details: string[] = [];
+      if ((booked.occurrences_created ?? 1) > 1) {
+        details.push(
+          `Recurring series (${booked.occurrences_created} occurrences, ${booked.recurrence_rule})`,
+        );
+      }
+      if (booked.emergency_override_policy) {
+        const preservedCount = booked.overridden_appointment_ids?.length ?? 0;
+        details.push(
+          `Emergency override (${booked.emergency_override_policy}, ${preservedCount} existing booking(s) preserved)`,
+        );
+      }
+      const suffix = details.length > 0 ? ` — ${details.join("; ")}` : "";
+      setMessage(
+        `Appointment booked (${booked.status}) for ${booked.scheduled_start}${suffix}`,
+      );
       await loadWorkspace();
       await loadSlots();
     } catch (err) {
@@ -203,6 +230,23 @@ export default function AppointmentsEmrPage() {
       await loadSlots();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to update status");
+    }
+  }
+
+  async function handleDispatchReminders() {
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await apiClient.post<ReminderDispatchResult>(
+        "/v1/appointments/reminders/dispatch",
+        { body: { lead_minutes: 1440 } },
+      );
+      setMessage(
+        `Reminder scheduler checked ${result.checked_count} appointment(s) and queued ${result.queued_count} reminder(s).`,
+      );
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to dispatch reminders");
     }
   }
 
@@ -438,6 +482,7 @@ export default function AppointmentsEmrPage() {
                     onChange={(e) => setRecurrenceRule(e.target.value)}
                     className="rounded border bg-background px-2 py-1 text-xs"
                   >
+                    <option value="daily">Daily</option>
                     <option value="weekly">Weekly</option>
                     <option value="biweekly">Biweekly</option>
                     <option value="monthly">Monthly</option>
@@ -467,7 +512,17 @@ export default function AppointmentsEmrPage() {
           data-testid="appointment-calendar-section"
           className="rounded-lg border bg-card p-6 shadow-sm"
         >
-          <h2 className="text-lg font-semibold">Appointment Calendar &amp; Status</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold">Appointment Calendar &amp; Status</h2>
+            <button
+              type="button"
+              data-testid="dispatch-reminders-btn"
+              onClick={() => void handleDispatchReminders()}
+              className="rounded-md border px-2.5 py-1 text-xs font-medium hover:bg-muted"
+            >
+              Dispatch Due Reminders
+            </button>
+          </div>
           {appointments.length === 0 ? (
             <p className="mt-4 text-sm text-muted-foreground">No appointments scheduled.</p>
           ) : (
@@ -478,9 +533,35 @@ export default function AppointmentsEmrPage() {
                   className="flex flex-wrap items-center justify-between gap-2 rounded border p-3 text-sm"
                 >
                   <div>
-                    <div className="font-medium">
-                      {appt.patient_name ?? appt.patient_id} →{" "}
-                      {appt.doctor_name ?? appt.doctor_id}
+                    <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                      <span>
+                        {appt.patient_name ?? appt.patient_id} →{" "}
+                        {appt.doctor_name ?? appt.doctor_id}
+                      </span>
+                      {appt.is_emergency_override && (
+                        <span
+                          data-testid="emergency-override-badge"
+                          className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-700"
+                        >
+                          Emergency Override
+                        </span>
+                      )}
+                      {appt.is_recurring && (
+                        <span
+                          data-testid="recurring-badge"
+                          className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-blue-700"
+                        >
+                          {appt.recurrence_rule ?? "recurring"}
+                        </span>
+                      )}
+                      {appt.reminder_sent && (
+                        <span
+                          data-testid="reminder-badge"
+                          className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-700"
+                        >
+                          Reminder Queued
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs text-muted-foreground">
                       {new Date(appt.scheduled_start).toLocaleString()} ·{" "}

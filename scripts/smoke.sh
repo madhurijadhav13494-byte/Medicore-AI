@@ -119,6 +119,12 @@ curl -fsS -X PUT "${NGINX_URL}/api/v1/emr/records/${EMR_ID}" \
   -d '{"chief_complaint":"Smoke check fever resolved","clinical_notes":"Follow-up smoke note."}' | grep -q '"version":2'
 curl -fsS "${NGINX_URL}/api/v1/emr/records/${EMR_ID}/versions" -H "Authorization: Bearer ${DOC_TOKEN}" | grep -q '"version":1'
 
+echo "Checking Recurring Appointments, Emergency Override & Reminder Dispatch via Nginx"
+curl -fsS -X POST "${NGINX_URL}/api/v1/appointments/reminders/dispatch" \
+  -H "Authorization: Bearer ${DOC_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"lead_minutes":1440}' | grep -q '"queued_count"'
+
 echo "Checking Hospital Admin staff overview, compliance & audit logs via Nginx"
 ADMIN_LOGIN="$(curl -fsS -X POST "${NGINX_URL}/api/v1/auth/login" \
   -H "Content-Type: application/json" \

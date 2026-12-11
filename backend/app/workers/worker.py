@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 WORKER_HEARTBEAT_KEY = f"{QUEUE_PREFIX}worker:heartbeat"
 WORKER_DLQ_KEY = f"{QUEUE_PREFIX}dlq"
 WORKER_BACKUP_KEY = f"{QUEUE_PREFIX}backup:last_run"
+REMINDER_DISPATCH_LOG_KEY = f"{QUEUE_PREFIX}appointment_reminders:dispatched"
 
 TaskHandler = Callable[[dict[str, Any], dict[str, Any]], Awaitable[dict[str, Any]]]
 
@@ -252,6 +253,148 @@ async def process_ai_summary(ctx: dict[str, Any], payload: dict[str, Any]) -> di
     )
 
 
+async def _handle_appointment_reminder(
+    ctx: dict[str, Any], payload: dict[str, Any]
+) -> dict[str, Any]:
+    """Dispatch an automated appointment reminder and record delivery metadata."""
+    hospital_id = str(payload.get("hospital_id") or "").strip()
+    appointment_id = str(payload.get("appointment_id") or "").strip()
+    if not hospital_id or not appointment_id:
+        raise ValueError("hospital_id and appointment_id are required for appointment reminder")
+
+    record = {
+        "status": "dispatched",
+        "task": "process_appointment_reminder",
+        "hospital_id": hospital_id,
+        "appointment_id": appointment_id,
+        "patient_id": payload.get("patient_id"),
+        "patient_name": payload.get("patient_name"),
+        "doctor_id": payload.get("doctor_id"),
+        "scheduled_start": payload.get("scheduled_start"),
+        "channel": payload.get("channel", "in_app+email"),
+        "lead_minutes": int(payload.get("lead_minutes", 60)),
+        "dispatched_at": _utc_now_iso(),
+    }
+    target = ctx.get("status_redis")
+    if target is not None:
+        await target.rpush(REMINDER_DISPATCH_LOG_KEY, json.dumps(record))
+    return record
+
+
+async def process_appointment_reminder(
+    ctx: dict[str, Any], payload: dict[str, Any]
+) -> dict[str, Any]:
+    """Execute a queued appointment reminder notification with retry/DLQ (Story 3.5)."""
+    return await execute_with_retry(
+        ctx,
+        task_name="process_appointment_reminder",
+        payload=payload,
+        handler=_handle_appointment_reminder,
+    )
+
+
+async def _load_due_confirmed_appointments(
+    now: datetime, window_end: datetime
+) -> list[dict[str, Any]]:
+    """Query confirmed appointments within the reminder lead window from the database."""
+    from sqlalchemy import select
+
+    from app.db.session import async_session_factory
+    from app.modules.appointments.models import Appointment, AppointmentStatus
+
+    async with async_session_factory() as session:
+        stmt = select(Appointment).where(
+            Appointment.status == AppointmentStatus.CONFIRMED.value,
+            Appointment.scheduled_start >= now,
+            Appointment.scheduled_start <= window_end,
+            Appointment.reminder_sent.is_(False),
+        )
+        rows = list((await session.execute(stmt)).scalars().all())
+        return [
+            {
+                "id": str(row.id),
+                "hospital_id": str(row.hospital_id),
+                "doctor_id": str(row.doctor_id),
+                "patient_id": str(row.patient_id),
+                "patient_name": row.patient_name,
+                "scheduled_start": row.scheduled_start.isoformat(),
+                "status": row.status,
+                "reminder_sent": row.reminder_sent,
+            }
+            for row in rows
+        ]
+
+
+async def schedule_due_appointment_reminders(
+    ctx: dict[str, Any], payload: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Scan confirmed appointments within reminder lead time and queue reminder tasks."""
+    opts = payload or {}
+    lead_minutes = int(opts.get("lead_minutes", 1440))
+    now_raw = opts.get("now_iso")
+    now = datetime.fromisoformat(now_raw) if isinstance(now_raw, str) else datetime.now(UTC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    window_end = now + timedelta(minutes=lead_minutes)
+
+    candidates = opts.get("appointments")
+    if candidates is None:
+        try:
+            candidates = await _load_due_confirmed_appointments(now, window_end)
+        except Exception as exc:
+            logger.warning("Skipping DB reminder scan (database unavailable): %s", exc)
+            candidates = []
+
+    queued_ids: list[str] = []
+    job_ids: list[str] = []
+    pool = ctx.get("arq_pool")
+
+    for appt in candidates:
+        if appt.get("status") != "confirmed" or appt.get("reminder_dispatched"):
+            continue
+        start_raw = appt.get("scheduled_start")
+        if not isinstance(start_raw, str):
+            continue
+        start_dt = datetime.fromisoformat(start_raw.replace("Z", "+00:00"))
+        if start_dt.tzinfo is None:
+            start_dt = start_dt.replace(tzinfo=UTC)
+        if not (now <= start_dt <= window_end):
+            continue
+
+        appt_id = str(appt.get("id") or appt.get("appointment_id") or "")
+        reminder_payload = {
+            "hospital_id": str(appt.get("hospital_id") or ""),
+            "appointment_id": appt_id,
+            "patient_id": str(appt.get("patient_id") or ""),
+            "patient_name": appt.get("patient_name"),
+            "doctor_id": str(appt.get("doctor_id") or ""),
+            "scheduled_start": start_dt.isoformat(),
+            "lead_minutes": lead_minutes,
+            "channel": str(opts.get("channel", "in_app+email")),
+        }
+        if pool is not None:
+            job_id = await enqueue_worker_job(
+                "process_appointment_reminder",
+                reminder_payload,
+                pool=pool,
+            )
+            if job_id:
+                job_ids.append(job_id)
+        else:
+            await process_appointment_reminder(ctx, reminder_payload)
+        queued_ids.append(appt_id)
+
+    return {
+        "status": "completed",
+        "task": "schedule_due_appointment_reminders",
+        "checked_count": len(candidates),
+        "queued_count": len(queued_ids),
+        "queued_appointment_ids": queued_ids,
+        "job_ids": job_ids,
+        "processed_at": _utc_now_iso(),
+    }
+
+
 async def worker_heartbeat_task(ctx: dict[str, Any]) -> dict[str, Any]:
     """Refresh the worker heartbeat key in Redis."""
     return await _write_heartbeat(ctx)
@@ -403,11 +546,17 @@ class WorkerSettings:
         process_low_stock_alert,
         process_inventory_report,
         process_ai_summary,
+        process_appointment_reminder,
+        schedule_due_appointment_reminders,
         process_automated_backup,
         worker_heartbeat_task,
     ]
     cron_jobs = [
         cron(worker_heartbeat_task, second={0, 15, 30, 45}),
+        cron(
+            schedule_due_appointment_reminders,
+            minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55},
+        ),
         cron(process_automated_backup, hour={2}, minute={0}),
     ]
     on_startup = on_startup

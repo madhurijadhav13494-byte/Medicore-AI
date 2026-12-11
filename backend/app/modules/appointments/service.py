@@ -1,5 +1,6 @@
 """Transactional appointment scheduling, availability slots, conflict prevention, and reminders."""
 
+import asyncio
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Protocol
@@ -19,6 +20,8 @@ from app.modules.appointments.schemas import (
     AvailableSlotResponse,
     DoctorAvailabilityResponse,
     DoctorAvailabilityUpdateRequest,
+    ReminderDispatchRequest,
+    ReminderDispatchResponse,
 )
 from app.modules.staff.models import (
     AttendanceStatus,
@@ -28,6 +31,7 @@ from app.modules.staff.models import (
 )
 from app.modules.staff.schemas import DoctorScheduleResponse
 from app.modules.staff.service import InMemoryStaffStore, get_in_memory_staff_store
+from app.workers.worker import enqueue_worker_job, process_appointment_reminder
 
 _ACTIVE_APPOINTMENT_STATUSES = {
     AppointmentStatus.SCHEDULED.value,
@@ -88,6 +92,37 @@ def _dt_overlaps(
     start_a: datetime, end_a: datetime, start_b: datetime, end_b: datetime
 ) -> bool:
     return _ensure_utc(start_a) < _ensure_utc(end_b) and _ensure_utc(end_a) > _ensure_utc(start_b)
+
+
+async def _enqueue_reminder_best_effort(
+    appointment: Appointment,
+    *,
+    lead_minutes: int = 60,
+    channel: str = "in_app+email",
+) -> tuple[bool, str | None]:
+    """Queue an appointment reminder on ARQ, falling back to in-process dispatch if offline."""
+    job_payload = {
+        "hospital_id": str(appointment.hospital_id),
+        "appointment_id": str(appointment.id),
+        "patient_id": str(appointment.patient_id),
+        "patient_name": appointment.patient_name,
+        "doctor_id": str(appointment.doctor_id),
+        "scheduled_start": _ensure_utc(appointment.scheduled_start).isoformat(),
+        "lead_minutes": lead_minutes,
+        "channel": channel,
+    }
+    try:
+        job_id = await asyncio.wait_for(
+            enqueue_worker_job("process_appointment_reminder", job_payload),
+            timeout=0.5,
+        )
+        return True, job_id
+    except Exception:
+        await process_appointment_reminder(
+            {"job_try": 1, "max_tries": 1, "jobs_processed": 0},
+            job_payload,
+        )
+        return True, None
 
 
 class AppointmentStore(Protocol):
@@ -488,11 +523,13 @@ class AppointmentService:
         )
 
         recurrence_count = payload.recurrence_count if payload.is_recurring else 1
-        recurrence_days = 7
-        if payload.recurrence_rule == "biweekly":
-            recurrence_days = 14
-        elif payload.recurrence_rule == "monthly":
-            recurrence_days = 30
+        recurrence_days_map = {
+            "daily": 1,
+            "weekly": 7,
+            "biweekly": 14,
+            "monthly": 30,
+        }
+        recurrence_days = recurrence_days_map.get(payload.recurrence_rule or "weekly", 7)
         recurrence_group_id = uuid.uuid4() if payload.is_recurring else None
 
         occurrences = [
@@ -503,12 +540,25 @@ class AppointmentService:
             for idx in range(recurrence_count)
         ]
 
-        # Check doctor unavailability overrides and conflicts across all occurrences
+        # Check doctor availability, unavailability blocks, and conflicts across occurrences
         schedules = await self._store.list_doctor_schedules(hospital_id, doctor.id)
+        has_available_windows = any(s.is_available for s in schedules)
         existing = await self._store.list_doctor_appointments(hospital_id, doctor.id)
+        overridden_ids: list[uuid.UUID] = []
+        overrode_unavailable = False
+
         for occ_start, occ_end in occurrences:
             target_date = occ_start.date()
             day_of_week = target_date.weekday()
+            available_windows = [
+                s
+                for s in schedules
+                if s.is_available
+                and (
+                    s.schedule_date == target_date
+                    or (s.is_recurring and s.day_of_week == day_of_week)
+                )
+            ]
             unavailable_blocks = [
                 s
                 for s in schedules
@@ -519,11 +569,28 @@ class AppointmentService:
                 )
                 and _overlaps(occ_start.time(), occ_end.time(), s.start_time, s.end_time)
             ]
+            within_available = any(
+                win.start_time <= occ_start.time() and win.end_time >= occ_end.time()
+                for win in available_windows
+            )
             if (not doctor.is_available or unavailable_blocks) and not is_emergency:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Doctor is unavailable for the requested time range",
                 )
+            if has_available_windows and not within_available and not is_emergency:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"Doctor has no available consultation window on {target_date.isoformat()}"
+                    ),
+                )
+            if is_emergency and (
+                not doctor.is_available
+                or unavailable_blocks
+                or (has_available_windows and not within_available)
+            ):
+                overrode_unavailable = True
 
             for appt in existing:
                 if appt.status not in _ACTIVE_APPOINTMENT_STATUSES:
@@ -542,6 +609,17 @@ class AppointmentService:
                             status_code=status.HTTP_409_CONFLICT,
                             detail="Appointment slot conflicts with an existing booking",
                         )
+                    if appt.id not in overridden_ids:
+                        overridden_ids.append(appt.id)
+
+        emergency_override_policy: str | None = None
+        if is_emergency:
+            if overridden_ids:
+                emergency_override_policy = "double_booked_priority"
+            elif overrode_unavailable:
+                emergency_override_policy = "unavailable_window_override"
+            else:
+                emergency_override_policy = "emergency_priority"
 
         created_items: list[Appointment] = []
         for occ_start, occ_end in occurrences:
@@ -566,6 +644,13 @@ class AppointmentService:
             created_items.append(await self._store.create_appointment(appointment))
 
         created = created_items[0]
+        reminder_queued = False
+        if payload.trigger_reminder:
+            reminder_queued, _ = await _enqueue_reminder_best_effort(
+                created,
+                lead_minutes=payload.reminder_lead_minutes,
+            )
+
         get_audit_service().record(
             hospital_id=str(hospital_id),
             user_id=actor.user_id,
@@ -578,7 +663,11 @@ class AppointmentService:
                 "doctor_id": str(doctor.id),
                 "patient_id": str(created.patient_id),
                 "is_emergency_override": created.is_emergency_override,
+                "emergency_override_policy": emergency_override_policy,
+                "overridden_appointment_ids": [str(oid) for oid in overridden_ids],
+                "occurrences_created": len(created_items),
                 "reminder_sent": created.reminder_sent,
+                "reminder_queued": reminder_queued,
             },
         )
         return AppointmentResponse(
@@ -601,6 +690,11 @@ class AppointmentService:
             confirmed_at=created.confirmed_at,
             cancelled_at=created.cancelled_at,
             reminder_sent=created.reminder_sent,
+            occurrences_created=len(created_items),
+            series_appointment_ids=[item.id for item in created_items],
+            overridden_appointment_ids=overridden_ids,
+            emergency_override_policy=emergency_override_policy,
+            reminder_queued=reminder_queued,
             created_at=created.created_at,
             updated_at=created.updated_at,
         )
@@ -678,10 +772,18 @@ class AppointmentService:
                 )
 
         appointment.status = target_status
+        reminder_queued = False
+        now = datetime.now(UTC)
         if target_status == AppointmentStatus.CONFIRMED.value and appointment.confirmed_at is None:
-            appointment.confirmed_at = datetime.now(UTC)
+            appointment.confirmed_at = now
+            if _ensure_utc(appointment.scheduled_start) <= now + timedelta(minutes=1440):
+                reminder_queued, _ = await _enqueue_reminder_best_effort(
+                    appointment,
+                    lead_minutes=1440,
+                )
+                appointment.reminder_sent = True
         if target_status == AppointmentStatus.CANCELLED.value and appointment.cancelled_at is None:
-            appointment.cancelled_at = datetime.now(UTC)
+            appointment.cancelled_at = now
         if payload.notes is not None:
             appointment.notes = payload.notes.strip()
         updated = await self._store.update_appointment(appointment)
@@ -695,7 +797,7 @@ class AppointmentService:
             resource_type="appointment",
             resource_id=str(updated.id),
             outcome="success",
-            details={"status": updated.status},
+            details={"status": updated.status, "reminder_queued": reminder_queued},
         )
         return AppointmentResponse(
             id=updated.id,
@@ -717,6 +819,72 @@ class AppointmentService:
             confirmed_at=updated.confirmed_at,
             cancelled_at=updated.cancelled_at,
             reminder_sent=updated.reminder_sent,
+            reminder_queued=reminder_queued,
             created_at=updated.created_at,
             updated_at=updated.updated_at,
+        )
+
+    async def dispatch_due_reminders(
+        self,
+        actor: AuthenticatedUser,
+        payload: ReminderDispatchRequest,
+    ) -> ReminderDispatchResponse:
+        """Queue automated reminder tasks for confirmed appointments within lead time."""
+        hospital_id = _require_hospital_uuid(actor)
+        now = datetime.now(UTC)
+        window_end = now + timedelta(minutes=payload.lead_minutes)
+
+        if payload.appointment_id is not None:
+            appt = await self._store.get_appointment(payload.appointment_id)
+            if appt is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Appointment not found",
+                )
+            assert_resource_tenant(
+                str(appt.hospital_id), str(hospital_id), allow_super_admin=False
+            )
+            candidates = [appt]
+        else:
+            candidates = await self._store.list_appointments(hospital_id)
+
+        dispatched_ids: list[uuid.UUID] = []
+        job_ids: list[str] = []
+        for appt in candidates:
+            if appt.status != AppointmentStatus.CONFIRMED.value:
+                continue
+            start_utc = _ensure_utc(appt.scheduled_start)
+            if payload.appointment_id is None and not (now <= start_utc <= window_end):
+                continue
+            queued, job_id = await _enqueue_reminder_best_effort(
+                appt,
+                lead_minutes=payload.lead_minutes,
+                channel=payload.channel,
+            )
+            if queued:
+                appt.reminder_sent = True
+                await self._store.update_appointment(appt)
+                dispatched_ids.append(appt.id)
+                if job_id:
+                    job_ids.append(job_id)
+
+        get_audit_service().record(
+            hospital_id=str(hospital_id),
+            user_id=actor.user_id,
+            user_role=actor.role.value,
+            action=AuditAction.DATA_CREATE,
+            resource_type="appointment_reminder",
+            resource_id=str(payload.appointment_id or hospital_id),
+            outcome="success",
+            details={
+                "checked_count": len(candidates),
+                "queued_count": len(dispatched_ids),
+                "lead_minutes": payload.lead_minutes,
+            },
+        )
+        return ReminderDispatchResponse(
+            checked_count=len(candidates),
+            queued_count=len(dispatched_ids),
+            dispatched_appointment_ids=dispatched_ids,
+            job_ids=job_ids,
         )

@@ -161,6 +161,10 @@ test("user can navigate from home page to patients and appointments-emr workspac
   await page.getByTestId("nav-clinical-appointments").click();
   await expect(page).toHaveURL(/\/clinical\/appointments-emr$/);
   await expect(page.getByTestId("appointment-booking-section")).toBeVisible();
+  await expect(page.getByTestId("appointment-calendar-section")).toBeVisible();
+  await expect(page.getByTestId("dispatch-reminders-btn")).toBeVisible();
+  await expect(page.getByLabel("Recurring Series")).toBeVisible();
+  await expect(page.getByLabel("Emergency Override")).toBeVisible();
   await expect(page.getByTestId("emr-workspace-section")).toBeVisible();
 });
 

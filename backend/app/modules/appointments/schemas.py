@@ -85,6 +85,7 @@ class AppointmentCreateRequest(BaseModel):
     recurrence_rule: str | None = Field(default=None, max_length=64)
     recurrence_count: int = Field(default=1, ge=1, le=12)
     trigger_reminder: bool = True
+    reminder_lead_minutes: int = Field(default=60, ge=5, le=10080)
 
     @model_validator(mode="after")
     def resolve_end_time(self) -> "AppointmentCreateRequest":
@@ -92,6 +93,11 @@ class AppointmentCreateRequest(BaseModel):
             self.scheduled_end = self.scheduled_start + timedelta(minutes=self.duration_minutes)
         if self.scheduled_end <= self.scheduled_start:
             raise ValueError("scheduled_end must be after scheduled_start")
+        if self.is_recurring:
+            rule = (self.recurrence_rule or "weekly").strip().lower()
+            if rule not in {"daily", "weekly", "biweekly", "monthly"}:
+                raise ValueError("recurrence_rule must be one of: daily, weekly, biweekly, monthly")
+            self.recurrence_rule = rule
         return self
 
 
@@ -126,5 +132,27 @@ class AppointmentResponse(BaseModel):
     confirmed_at: datetime | None = None
     cancelled_at: datetime | None = None
     reminder_sent: bool
+    occurrences_created: int = 1
+    series_appointment_ids: list[uuid.UUID] = Field(default_factory=list)
+    overridden_appointment_ids: list[uuid.UUID] = Field(default_factory=list)
+    emergency_override_policy: str | None = None
+    reminder_queued: bool = False
     created_at: datetime
     updated_at: datetime
+
+
+class ReminderDispatchRequest(BaseModel):
+    """Request payload to queue and dispatch due appointment reminders."""
+
+    lead_minutes: int = Field(default=1440, ge=5, le=10080)
+    appointment_id: uuid.UUID | None = None
+    channel: str = Field(default="in_app+email", max_length=64)
+
+
+class ReminderDispatchResponse(BaseModel):
+    """Summary of queued and dispatched appointment reminder tasks."""
+
+    checked_count: int
+    queued_count: int
+    dispatched_appointment_ids: list[uuid.UUID]
+    job_ids: list[str]

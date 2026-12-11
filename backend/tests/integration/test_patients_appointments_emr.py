@@ -371,3 +371,160 @@ def test_appointment_conflict_rejection_confirm_cancel_and_emr_versions(
     )
     assert rx.status_code == 201
     assert rx.json()["medication_name"] == "Amoxicillin"
+
+
+def test_recurring_series_emergency_double_book_and_reminder_dispatch(
+    clinical_test_context,
+) -> None:
+    ctx = clinical_test_context
+    client: TestClient = ctx["client"]
+
+    dept = client.post(
+        "/api/v1/departments",
+        json={"name": "Cardiology", "code": "CARDIO"},
+        headers=_auth(ctx["admin_a_token"]),
+    )
+    assert dept.status_code == 201
+    doctor = client.post(
+        "/api/v1/doctors",
+        json={
+            "user_id": ctx["doctor_user_id"],
+            "department_id": dept.json()["id"],
+            "full_name": "Dr. Strange",
+            "email": "strange@alpha.test",
+            "specialization": "Cardiology",
+        },
+        headers=_auth(ctx["admin_a_token"]),
+    )
+    assert doctor.status_code == 201
+    doctor_id = doctor.json()["id"]
+
+    # Recurring Monday availability (09:00-12:00 UTC) + unavailable block on 2026-12-28 10:00-11:00
+    avail = client.put(
+        f"/api/v1/doctors/{doctor_id}/availability",
+        json={
+            "windows": [
+                {
+                    "day_of_week": 0,
+                    "start_time": "09:00:00",
+                    "end_time": "12:00:00",
+                    "slot_duration_minutes": 30,
+                    "is_available": True,
+                    "is_recurring": True,
+                },
+                {
+                    "schedule_date": "2026-12-28",
+                    "start_time": "10:00:00",
+                    "end_time": "11:00:00",
+                    "slot_duration_minutes": 30,
+                    "is_available": False,
+                    "is_recurring": False,
+                    "override_reason": "Board review",
+                },
+            ]
+        },
+        headers=_auth(ctx["doctor_a_token"]),
+    )
+    assert avail.status_code == 200
+
+    p1_id = client.post(
+        "/api/v1/patients",
+        json={"full_name": "Recurring Patient", "date_of_birth": "1985-04-12"},
+        headers=_auth(ctx["receptionist_a_token"]),
+    ).json()["id"]
+    p2_id = client.post(
+        "/api/v1/patients",
+        json={"full_name": "Urgent Patient", "date_of_birth": "1979-08-20"},
+        headers=_auth(ctx["receptionist_a_token"]),
+    ).json()["id"]
+
+    # Recurring 3-week series at 10:00 fails atomically because week 3 (2026-12-28) is blocked
+    blocked_series = client.post(
+        "/api/v1/appointments",
+        json={
+            "doctor_id": doctor_id,
+            "patient_id": p1_id,
+            "patient_name": "Recurring Patient",
+            "scheduled_start": "2026-12-14T10:00:00Z",
+            "appointment_type": "follow_up",
+            "is_recurring": True,
+            "recurrence_rule": "weekly",
+            "recurrence_count": 3,
+            "reason": "Blocked follow-up",
+        },
+        headers=_auth(ctx["receptionist_a_token"]),
+    )
+    assert blocked_series.status_code == 409
+
+    # Recurring 3-week series at 09:00 succeeds with 3 conflict-free slots
+    series_res = client.post(
+        "/api/v1/appointments",
+        json={
+            "doctor_id": doctor_id,
+            "patient_id": p1_id,
+            "patient_name": "Recurring Patient",
+            "scheduled_start": "2026-12-14T09:00:00Z",
+            "appointment_type": "follow_up",
+            "is_recurring": True,
+            "recurrence_rule": "weekly",
+            "recurrence_count": 3,
+            "reason": "Cardiac rehab",
+        },
+        headers=_auth(ctx["receptionist_a_token"]),
+    )
+    assert series_res.status_code == 201
+    series_body = series_res.json()
+    assert series_body["occurrences_created"] == 3
+    assert len(series_body["series_appointment_ids"]) == 3
+    assert series_body["recurrence_group_id"] is not None
+    first_appt_id = series_body["id"]
+
+    # Confirm the first appointment
+    confirm_res = client.patch(
+        f"/api/v1/appointments/{first_appt_id}/status",
+        json={"status": "confirmed"},
+        headers=_auth(ctx["receptionist_a_token"]),
+    )
+    assert confirm_res.status_code == 200
+    assert confirm_res.json()["status"] == "confirmed"
+
+    # Emergency override against occupied confirmed slot applies explicit double_booked_priority
+    # without dropping the confirmed booking
+    emerg_res = client.post(
+        "/api/v1/appointments",
+        json={
+            "doctor_id": doctor_id,
+            "patient_id": p2_id,
+            "patient_name": "Urgent Patient",
+            "scheduled_start": "2026-12-14T09:00:00Z",
+            "appointment_type": "emergency",
+            "is_emergency_override": True,
+            "reason": "Acute arrhythmia",
+        },
+        headers=_auth(ctx["doctor_a_token"]),
+    )
+    assert emerg_res.status_code == 201
+    emerg_body = emerg_res.json()
+    assert emerg_body["is_emergency_override"] is True
+    assert emerg_body["emergency_override_policy"] == "double_booked_priority"
+    assert first_appt_id in emerg_body["overridden_appointment_ids"]
+
+    # Verify original confirmed appointment is preserved
+    appts_p1 = client.get(
+        "/api/v1/appointments",
+        params={"patient_id": p1_id},
+        headers=_auth(ctx["receptionist_a_token"]),
+    )
+    assert appts_p1.status_code == 200
+    assert len(appts_p1.json()) == 3
+    assert appts_p1.json()[0]["status"] == "confirmed"
+
+    # Dispatch reminder for the confirmed appointment via reminder scheduling endpoint
+    dispatch_res = client.post(
+        "/api/v1/appointments/reminders/dispatch",
+        json={"appointment_id": first_appt_id, "lead_minutes": 1440},
+        headers=_auth(ctx["receptionist_a_token"]),
+    )
+    assert dispatch_res.status_code == 200
+    assert dispatch_res.json()["queued_count"] == 1
+    assert first_appt_id in dispatch_res.json()["dispatched_appointment_ids"]

@@ -22,6 +22,8 @@ from app.modules.appointments.schemas import (
     AvailableSlotResponse,
     DoctorAvailabilityResponse,
     DoctorAvailabilityUpdateRequest,
+    ReminderDispatchRequest,
+    ReminderDispatchResponse,
 )
 from app.modules.appointments.service import AppointmentService, SqlAlchemyAppointmentStore
 from app.modules.staff.schemas import DoctorScheduleResponse
@@ -127,3 +129,16 @@ async def update_appointment_status(
     service: AppointmentService = Depends(get_appointment_service),  # noqa: B008
 ) -> AppointmentResponse:
     return await service.update_appointment_status(actor, appointment_id, payload)
+
+
+@router.post(
+    "/appointments/reminders/dispatch",
+    response_model=ReminderDispatchResponse,
+    summary="Queue automated reminders for confirmed appointments within lead time",
+)
+async def dispatch_appointment_reminders(
+    payload: ReminderDispatchRequest | None = None,
+    actor: AuthenticatedUser = Depends(require_permissions(Permission.APPOINTMENTS_WRITE)),  # noqa: B008
+    service: AppointmentService = Depends(get_appointment_service),  # noqa: B008
+) -> ReminderDispatchResponse:
+    return await service.dispatch_due_reminders(actor, payload or ReminderDispatchRequest())

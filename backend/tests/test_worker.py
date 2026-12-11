@@ -256,3 +256,72 @@ async def test_automated_backup_job_records_manifest_and_cron_is_configured() ->
     assert fake_redis.set.call_args.args[0] == WORKER_BACKUP_KEY
     assert process_automated_backup in WorkerSettings.functions
     assert len(WorkerSettings.cron_jobs) >= 2
+
+
+@pytest.mark.asyncio
+async def test_appointment_reminder_task_and_scheduler() -> None:
+    from app.workers.worker import (
+        REMINDER_DISPATCH_LOG_KEY,
+        WorkerSettings,
+        process_appointment_reminder,
+        schedule_due_appointment_reminders,
+    )
+
+    assert process_appointment_reminder in WorkerSettings.functions
+    assert schedule_due_appointment_reminders in WorkerSettings.functions
+
+    fake_redis = AsyncMock()
+    ctx = {"status_redis": fake_redis, "job_try": 1, "max_tries": 3}
+
+    dispatched = await process_appointment_reminder(
+        ctx,
+        {
+            "hospital_id": "hosp-1",
+            "appointment_id": "appt-1",
+            "patient_id": "pat-1",
+            "patient_name": "Jane Doe",
+            "scheduled_start": "2026-12-14T10:00:00+00:00",
+            "lead_minutes": 120,
+        },
+    )
+    assert dispatched["status"] == "dispatched"
+    assert dispatched["appointment_id"] == "appt-1"
+    fake_redis.rpush.assert_awaited_once()
+    assert fake_redis.rpush.call_args.args[0] == REMINDER_DISPATCH_LOG_KEY
+
+    sched_res = await schedule_due_appointment_reminders(
+        ctx,
+        {
+            "now_iso": "2026-12-14T08:00:00+00:00",
+            "lead_minutes": 180,
+            "appointments": [
+                {
+                    "id": "appt-due",
+                    "hospital_id": "hosp-1",
+                    "doctor_id": "doc-1",
+                    "patient_id": "pat-1",
+                    "scheduled_start": "2026-12-14T09:30:00+00:00",
+                    "status": "confirmed",
+                },
+                {
+                    "id": "appt-not-confirmed",
+                    "hospital_id": "hosp-1",
+                    "doctor_id": "doc-1",
+                    "patient_id": "pat-2",
+                    "scheduled_start": "2026-12-14T09:30:00+00:00",
+                    "status": "scheduled",
+                },
+                {
+                    "id": "appt-too-far",
+                    "hospital_id": "hosp-1",
+                    "doctor_id": "doc-1",
+                    "patient_id": "pat-3",
+                    "scheduled_start": "2026-12-15T09:30:00+00:00",
+                    "status": "confirmed",
+                },
+            ],
+        },
+    )
+    assert sched_res["checked_count"] == 3
+    assert sched_res["queued_count"] == 1
+    assert sched_res["queued_appointment_ids"] == ["appt-due"]
