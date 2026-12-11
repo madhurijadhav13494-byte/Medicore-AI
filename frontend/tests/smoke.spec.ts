@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
 
-test("home page renders MediCore AI and live infrastructure status", async ({
+test("home page renders MediCore Health and live infrastructure status", async ({
   page,
 }) => {
   await page.goto("/");
   const heading = page.locator("h1");
-  await expect(heading).toContainText("MediCore AI");
+  await expect(heading).toContainText("MediCore Health");
   await expect(heading).toBeVisible();
   const fontWeight = await heading.evaluate(
     (el) => getComputedStyle(el).fontWeight,

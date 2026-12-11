@@ -67,7 +67,7 @@ curl -fsS "${NGINX_URL}/api/openapi.json" | grep -q '"MediCore AI API"'
 curl -fsS "${NGINX_URL}/api/docs" | grep -q "Swagger UI"
 
 echo "Checking Frontend via Nginx reverse proxy at ${NGINX_URL}/"
-curl -fsS "${NGINX_URL}/" | grep -q "MediCore AI"
+curl -fsS "${NGINX_URL}/" | grep -q "MediCore Health"
 curl -fsS "${NGINX_URL}/login" | grep -q "Authentication"
 curl -fsS "${NGINX_URL}/admin/staff" | grep -q "Hospital Admin"
 curl -fsS "${NGINX_URL}/patients" | grep -q "Patient Intake"

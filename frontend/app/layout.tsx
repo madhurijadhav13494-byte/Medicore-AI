@@ -4,7 +4,7 @@ import "./globals.css";
 import { Providers } from "@/components/providers";
 
 export const metadata: Metadata = {
-  title: "MediCore AI",
+  title: "MediCore Health",
   description: "Multi-tenant AI healthcare assistant and hospital platform",
 };
 

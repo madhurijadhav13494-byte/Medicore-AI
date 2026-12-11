@@ -258,7 +258,7 @@ export default function AuthPortalPage() {
       <div className="mb-6 flex items-center justify-between border-b pb-4">
         <div>
           <h1 className="text-2xl font-bold text-foreground">
-            MediCore AI — Authentication &amp; RBAC Portal
+            MediCore Health — Authentication &amp; RBAC Portal
           </h1>
           <p className="text-sm text-muted-foreground">
             Multi-tenant hospital access, JWT session management, and 8-role RBAC

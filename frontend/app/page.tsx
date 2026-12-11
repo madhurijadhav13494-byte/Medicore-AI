@@ -8,7 +8,7 @@ export default function HomePage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight text-foreground">
-            MediCore AI
+            MediCore Health
           </h1>
           <p className="mt-2 text-muted-foreground">
             Multi-tenant healthcare AI platform with hospital-isolated PostgreSQL,
