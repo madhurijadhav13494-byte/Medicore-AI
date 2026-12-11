@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { apiClient, ApiError } from "@/lib/api-client";
+import { ensureArray } from "@/lib/utils";
 
 interface CompliancePolicy {
   hospital_id: string;
@@ -123,7 +124,7 @@ export default function HospitalAdminStaffPage() {
       setWorkload(workloadRes);
       setConsentVersion(overviewRes.compliance.consent_policy_version);
       setRetentionDays(overviewRes.compliance.data_retention_days);
-      setAuditLogs(auditRes.items);
+      setAuditLogs(ensureArray(auditRes?.items));
     } catch (err) {
       setOverview(null);
       setError(
@@ -152,7 +153,7 @@ export default function HospitalAdminStaffPage() {
       setOverview((prev) => (prev ? { ...prev, compliance: updated } : prev));
       setMessage("Consent & data retention policy updated and recorded in audit trail.");
       const auditRes = await apiClient.get<AuditLogListResponse>("/v1/audit-logs?limit=50");
-      setAuditLogs(auditRes.items);
+      setAuditLogs(ensureArray(auditRes?.items));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to update compliance policy");
     }
@@ -302,7 +303,7 @@ export default function HospitalAdminStaffPage() {
           <section data-testid="departments-section" className="rounded-lg border p-6">
             <h2 className="text-lg font-semibold">Departments</h2>
             <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {overview.departments.map((dept) => (
+              {ensureArray(overview.departments).map((dept) => (
                 <div key={dept.name} className="rounded-md border p-4">
                   <div className="font-medium">{dept.name}</div>
                   <div className="mt-1 text-sm text-muted-foreground">
@@ -367,7 +368,7 @@ export default function HospitalAdminStaffPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {overview.staff_shifts.map((staff) => (
+                  {ensureArray(overview.staff_shifts).map((staff) => (
                     <tr key={staff.user_id} className="border-b last:border-b-0">
                       <td className="py-2 pr-4 font-medium">{staff.full_name}</td>
                       <td className="py-2 pr-4">{staff.role}</td>
@@ -398,8 +399,8 @@ export default function HospitalAdminStaffPage() {
               )}
             </div>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              {workload && workload.doctors.length > 0
-                ? workload.doctors.map((doc) => (
+              {workload && ensureArray(workload.doctors).length > 0
+                ? ensureArray(workload.doctors).map((doc) => (
                     <div key={doc.doctor_id} className="rounded-md border p-4">
                       <div className="font-medium">{doc.doctor_name}</div>
                       <div className="text-xs text-muted-foreground">
@@ -414,7 +415,7 @@ export default function HospitalAdminStaffPage() {
                       </div>
                     </div>
                   ))
-                : overview.doctor_workload.map((doc) => (
+                : ensureArray(overview.doctor_workload).map((doc) => (
                     <div key={doc.user_id} className="rounded-md border p-4">
                       <div className="font-medium">{doc.doctor_name}</div>
                       <div className="text-xs text-muted-foreground">{doc.department}</div>
@@ -445,7 +446,7 @@ export default function HospitalAdminStaffPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {auditLogs.map((log) => (
+                  {ensureArray(auditLogs).map((log) => (
                     <tr key={log.id} className="border-b last:border-b-0">
                       <td className="py-2 pr-4 font-mono text-xs">
                         {new Date(log.occurred_at).toLocaleString()}

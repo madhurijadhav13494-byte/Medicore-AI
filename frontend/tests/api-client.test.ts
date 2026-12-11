@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ApiClient, ApiError } from "../lib/api-client.ts";
+import { ensureArray } from "../lib/utils.ts";
 
 class MemoryStorage {
   private readonly store = new Map<string, string>();
@@ -255,5 +256,15 @@ describe("ApiClient", () => {
       (err: unknown) => err instanceof ApiError && err.status === 401,
     );
     assert.equal(refreshCalls, 0);
+  });
+});
+
+describe("ensureArray", () => {
+  it("returns arrays unchanged and normalizes non-array payloads to []", () => {
+    assert.deepEqual(ensureArray([1, 2, 3]), [1, 2, 3]);
+    assert.deepEqual(ensureArray(null), []);
+    assert.deepEqual(ensureArray(undefined), []);
+    assert.deepEqual(ensureArray({ sessions: [{ id: "1" }], total: 1 }), []);
+    assert.deepEqual(ensureArray("not-an-array"), []);
   });
 });

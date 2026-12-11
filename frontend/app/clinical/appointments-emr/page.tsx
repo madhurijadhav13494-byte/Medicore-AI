@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { apiClient, ApiError } from "@/lib/api-client";
+import { ensureArray } from "@/lib/utils";
 
 interface DoctorItem {
   id: string;
@@ -125,16 +126,18 @@ export default function AppointmentsEmrPage() {
         apiClient.get<EmrVersionItem[]>("/v1/emr/records").catch(() => []),
         apiClient.get<PrescriptionItem[]>("/v1/emr/prescriptions").catch(() => []),
       ]);
-      setDoctors(docs);
-      setPatients(pats);
-      setAppointments(appts);
-      setEmrRecords(records);
-      setPrescriptions(rxs);
-      if (docs.length > 0 && !selectedDoctorId) {
-        setSelectedDoctorId(docs[0].id);
+      const safeDocs = ensureArray<DoctorItem>(docs);
+      const safePats = ensureArray<PatientItem>(pats);
+      setDoctors(safeDocs);
+      setPatients(safePats);
+      setAppointments(ensureArray(appts));
+      setEmrRecords(ensureArray(records));
+      setPrescriptions(ensureArray(rxs));
+      if (safeDocs.length > 0 && !selectedDoctorId) {
+        setSelectedDoctorId(safeDocs[0].id);
       }
-      if (pats.length > 0 && !selectedPatientId) {
-        setSelectedPatientId(pats[0].id);
+      if (safePats.length > 0 && !selectedPatientId) {
+        setSelectedPatientId(safePats[0].id);
       }
     } catch (err) {
       setError(
@@ -156,7 +159,7 @@ export default function AppointmentsEmrPage() {
         `/v1/doctors/${selectedDoctorId}/slots`,
         { params: { target_date: targetDate } },
       );
-      setSlots(available);
+      setSlots(ensureArray(available));
     } catch {
       setSlots([]);
     }
@@ -288,7 +291,7 @@ export default function AppointmentsEmrPage() {
       const versions = await apiClient.get<EmrVersionItem[]>(
         `/v1/emr/records/${recordId}/versions`,
       );
-      setSelectedVersions(versions);
+      setSelectedVersions(ensureArray(versions));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load EMR versions");
     }
@@ -382,7 +385,7 @@ export default function AppointmentsEmrPage() {
                 className="rounded-md border bg-background px-3 py-2 text-sm"
               >
                 <option value="">Select Doctor</option>
-                {doctors.map((d) => (
+                {ensureArray(doctors).map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.full_name} ({d.specialization ?? "General"})
                   </option>
@@ -394,7 +397,7 @@ export default function AppointmentsEmrPage() {
                 className="rounded-md border bg-background px-3 py-2 text-sm"
               >
                 <option value="">Select Patient</option>
-                {patients.map((p) => (
+                {ensureArray(patients).map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.full_name} ({p.patient_number})
                   </option>
@@ -423,7 +426,7 @@ export default function AppointmentsEmrPage() {
                   Available Slots on {targetDate}:
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {slots.slice(0, 8).map((slot) => (
+                  {ensureArray(slots).slice(0, 8).map((slot) => (
                     <button
                       key={slot.slot_start}
                       type="button"
@@ -527,7 +530,7 @@ export default function AppointmentsEmrPage() {
             <p className="mt-4 text-sm text-muted-foreground">No appointments scheduled.</p>
           ) : (
             <div className="mt-4 space-y-2">
-              {appointments.map((appt) => (
+              {ensureArray(appointments).map((appt) => (
                 <div
                   key={appt.id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded border p-3 text-sm"
@@ -680,7 +683,7 @@ export default function AppointmentsEmrPage() {
             </button>
 
             <div className="space-y-1.5 pt-2">
-              {prescriptions.slice(0, 5).map((rx) => (
+              {ensureArray(prescriptions).slice(0, 5).map((rx) => (
                 <div key={rx.id} className="rounded border p-2 text-xs">
                   <span className="font-medium">{rx.medication_name}</span> · {rx.dosage} ·{" "}
                   {rx.frequency} ({rx.duration_days}d)
@@ -693,7 +696,7 @@ export default function AppointmentsEmrPage() {
         {emrRecords.length > 0 && (
           <div className="mt-6 space-y-2">
             <h3 className="text-sm font-semibold">Recent EMR Encounters</h3>
-            {emrRecords.map((rec) => (
+            {ensureArray(emrRecords).map((rec) => (
               <div
                 key={`${rec.record_id}-${rec.version}`}
                 className="flex flex-wrap items-center justify-between gap-2 rounded border p-3 text-sm"
@@ -722,7 +725,7 @@ export default function AppointmentsEmrPage() {
               Immutable Version History
             </h4>
             <ul className="mt-2 space-y-1 text-xs">
-              {selectedVersions.map((ver) => (
+              {ensureArray(selectedVersions).map((ver) => (
                 <li key={ver.version}>
                   v{ver.version} · {ver.chief_complaint} — {ver.clinical_notes} (
                   {new Date(ver.created_at).toLocaleString()})

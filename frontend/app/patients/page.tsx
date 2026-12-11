@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { apiClient, ApiError } from "@/lib/api-client";
+import { ensureArray } from "@/lib/utils";
 
 interface PatientRecord {
   id: string;
@@ -113,7 +114,7 @@ export default function PatientsPage() {
           condition: filterCondition || undefined,
         },
       });
-      setPatients(list);
+      setPatients(ensureArray(list));
     } catch (err) {
       setPatients([]);
       setError(
@@ -128,17 +129,17 @@ export default function PatientsPage() {
 
   const loadPatientDetails = useCallback(async (patient: PatientRecord) => {
     setSelectedPatient(patient);
-    setEditAllergies(patient.allergies.join(", "));
-    setEditMedications(patient.medications.join(", "));
-    setEditConditions(patient.existing_conditions.join(", "));
+    setEditAllergies(ensureArray(patient.allergies).join(", "));
+    setEditMedications(ensureArray(patient.medications).join(", "));
+    setEditConditions(ensureArray(patient.existing_conditions).join(", "));
     setEditPhone(patient.phone ?? "");
     try {
       const [docs, tl] = await Promise.all([
         apiClient.get<MedicalDocumentRecord[]>(`/v1/patients/${patient.id}/documents`),
         apiClient.get<PatientTimeline>(`/v1/patients/${patient.id}/timeline`),
       ]);
-      setDocuments(docs);
-      setTimeline(tl);
+      setDocuments(ensureArray(docs));
+      setTimeline(tl ? { ...tl, events: ensureArray(tl.events) } : null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load patient timeline");
     }
@@ -428,15 +429,15 @@ export default function PatientsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {patients.map((patient) => (
+                {ensureArray(patients).map((patient) => (
                   <tr key={patient.id}>
                     <td className="py-2 pr-4 font-mono text-xs">{patient.patient_number}</td>
                     <td className="py-2 pr-4 font-medium">{patient.full_name}</td>
                     <td className="py-2 pr-4">{patient.date_of_birth}</td>
                     <td className="py-2 pr-4">{patient.blood_group ?? "-"}</td>
                     <td className="py-2 pr-4">
-                      {patient.existing_conditions.length > 0
-                        ? patient.existing_conditions.join(", ")
+                      {ensureArray(patient.existing_conditions).length > 0
+                        ? ensureArray(patient.existing_conditions).join(", ")
                         : "-"}
                     </td>
                     <td className="py-2">
@@ -563,7 +564,7 @@ export default function PatientsPage() {
             </form>
 
             <div className="mt-4 space-y-2">
-              {documents.map((doc) => (
+              {ensureArray(documents).map((doc) => (
                 <div key={doc.id} className="rounded border p-2 text-xs">
                   <div className="font-medium">{doc.title}</div>
                   <div className="text-muted-foreground">
@@ -579,9 +580,9 @@ export default function PatientsPage() {
             className="rounded-lg border bg-card p-6 shadow-sm"
           >
             <h2 className="text-lg font-semibold">Chronological Health Timeline</h2>
-            {timeline && timeline.events.length > 0 ? (
+            {timeline && ensureArray(timeline.events).length > 0 ? (
               <ol className="mt-4 space-y-3 border-l-2 border-primary/30 pl-4">
-                {timeline.events.map((ev) => (
+                {ensureArray(timeline.events).map((ev) => (
                   <li key={ev.id} className="space-y-0.5">
                     <div className="text-xs font-mono text-muted-foreground">
                       {new Date(ev.occurred_at).toLocaleString()} · {ev.event_type}
